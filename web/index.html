@@ -29,19 +29,21 @@
         <path d="M60 0 L66 6 L60 12 L54 6Z" style="fill:var(--sun)"/>
         <path d="M84 0 L90 6 L84 12 L78 6Z" style="fill:var(--nile)"/>
       </pattern>
-    </defs>
-  </svg>
-
-  <header class="top">
-    <a class="brand" href="#" aria-label="زولك">
-      <svg class="jebena" viewBox="0 0 64 64" aria-hidden="true">
+      <!-- the jebena (coffee pot): logo and Zolak's avatar in the chat -->
+      <symbol id="jebena" viewBox="0 0 64 64">
         <path d="M26 6h10" style="stroke:var(--sun)" stroke-width="3" stroke-linecap="round"/>
         <path d="M27 9h8l2 19H25z" style="fill:var(--clay)"/>
         <circle cx="31" cy="42" r="16" style="fill:var(--clay)"/>
         <path d="M22 40c3 5 15 5 18 0" style="stroke:var(--sun)" stroke-width="2.5" fill="none" stroke-linecap="round"/>
         <path d="M45 37c6-4 9-10 11-17" style="stroke:var(--clay)" stroke-width="4" fill="none" stroke-linecap="round"/>
         <path d="M17 36c-6-3-6-12 2-15" style="stroke:var(--ink)" stroke-width="3" fill="none" stroke-linecap="round"/>
-      </svg>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header class="top">
+    <a class="brand" href="#" aria-label="زولك">
+      <svg class="jebena" viewBox="0 0 64 64" aria-hidden="true"><use href="#jebena"/></svg>
       <span class="brand-name">زولك</span><span class="brand-latin">Zolak</span>
     </a>
     <nav class="top-links">
@@ -181,21 +183,21 @@
       <p class="kicker">مساعد بالعامية السودانية · من الطلاب للطلاب</p>
       <h1 id="hero-title">زولك — رفيقك في ألمانيا</h1>
       <p class="lead">اسأل زي ما بتسأل صاحبك: الفيزا، الحساب المغلق، الإقامة، الجامعة، الشغل والسكن.
-        الإجابات مبنية على تجارب الطلاب السودانيين في ألمانيا.</p>      <a class="cta" href="#ask-section">ابدأ اسأل</a>
+        <span class="lead-extra">الإجابات مبنية على تجارب الطلاب السودانيين في ألمانيا.</span></p>
+      <a class="cta" id="cta" href="#ask-section">ابدأ اسأل</a>
     </div>
   </section>
 
   <svg class="band" aria-hidden="true"><rect width="100%" height="100%" fill="url(#nubian)"/></svg>
 
   <main id="ask-section">
-    <section class="topics" aria-label="مواضيع شائعة">
-      <h2>شنو البشغلك؟</h2>
-      <div class="topic-grid" id="topics"></div>
-    </section>
-
-    <section class="chat-card" aria-label="المحادثة">
+    <section class="chat-card" id="chat-card" aria-label="المحادثة">
       <div class="chat-head">
-        <div>
+        <button id="close-chat" class="icon-btn" type="button" aria-label="رجوع للصفحة" title="رجوع">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8.6 5.4 7.2 6.8 12.4 12l-5.2 5.2 1.4 1.4 6.6-6.6z"/></svg>
+        </button>
+        <span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#jebena"/></svg></span>
+        <div class="chat-title">
           <strong>اسأل زولك</strong>
           <span class="muted">إجابات قصيرة بالعامية، ومعاها تاريخ المعلومة</span>
         </div>
@@ -203,8 +205,15 @@
       </div>
       <div id="notice" class="notice" hidden></div>
       <div id="chat" class="chat" aria-live="polite">
-        <div class="msg bot intro">أهلاً بيك يا زول 👋 أنا زولك. اسألني عن أي حاجة بتخص الدراسة والحياة في ألمانيا،
-          وحاجاوبك من تجارب الطلاب السودانيين هنا. اختار موضوع من فوق أو اكتب سؤالك.</div>
+        <div class="msg-row bot intro">
+          <span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#jebena"/></svg></span>
+          <div class="msg bot">أهلاً بيك يا زول 👋 أنا زولك. اسألني عن أي حاجة بتخص الدراسة والحياة في ألمانيا،
+            وحاجاوبك من تجارب الطلاب السودانيين هنا. اختار موضوع من تحت أو اكتب سؤالك.</div>
+        </div>
+        <div class="suggest" id="topics" aria-label="مواضيع شائعة">
+          <p class="suggest-title">شنو البشغلك؟</p>
+          <div class="topic-grid" id="topic-grid"></div>
+        </div>
       </div>
       <div id="status" class="status" hidden></div>
       <form id="ask" class="composer" autocomplete="off">
@@ -246,10 +255,13 @@
     <p>الطلاب السودانيين الجداد في ألمانيا بيسألو نفس الأسئلة كل مرة: الموافقة الأمنية للفيزا بتاخد قدر شنو؟
       ممكن أحوّل قروش الحساب المغلق (Sperrkonto) على دفعات؟ أجدد جوازي السوداني وين؟ الإجابات موجودة،
       بس متفرقة وسط آلاف الرسائل في القروبات، ومعلوماتها بتتغير بسرعة.</p>
+    <details class="more">
+      <summary>اقرا أكتر</summary>
     <p>عشان كدا عملنا «زولك»: بيلم تجارب أكتر من ٢٧٠٠ نقاش في قروب «طلاب السودان في ألمانيا» ويجاوبك
       بعاميتك، ويقول ليك المعلومة دي من ياتو وقت، ولو القروب ما اتكلم عن سؤالك بيقول ليك بصراحة.</p>
     <p>والطلاب السودانيين في ألمانيا جايين من كل حتة: من الشمال والشرق، للغرب والوسط والجنوب، بلغاتهم
       وثقافاتهم المختلفة — وزولك اتعمل عشانهم كلهم.</p>
+    </details>
     <ul class="cities" aria-label="مدن من كل أقاليم السودان">
       <li style="--c: var(--sun)">حلفا</li><li style="--c: var(--sun)">دنقلا</li><li style="--c: var(--sun)">مروي</li>
       <li style="--c: var(--nile)">بورتسودان</li><li style="--c: var(--nile)">كسلا</li><li style="--c: var(--nile)">القضارف</li>

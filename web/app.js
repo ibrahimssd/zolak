@@ -51,31 +51,50 @@ function render(text) {
     html += line ? `${line}<br>` : "<br>";
   }
   if (inList) html += "</ul>";
-  return html.replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener nofollow">$1</a>');
+  // links as small buttons with the site's name («🔗 uni-assist.de») instead of long raw URLs
+  return html.replace(/https:\/\/[^\s<]+/g, (m) => {
+    const tail = (m.match(/[.,،؛:!?؟)\]]+$/) || [""])[0];
+    const url = tail ? m.slice(0, -tail.length) : m;
+    let host = url;
+    try { host = new URL(url.replace(/&amp;/g, "&")).hostname.replace(/^www\./, ""); } catch (_) { /* keep the URL */ }
+    return `<a class="link-btn" href="${url}" target="_blank" rel="noopener nofollow" title="${url}">🔗 ${host}</a>${tail}`;
+  });
 }
 const setStatus = (t) => { statusEl.hidden = !t; statusEl.textContent = t || ""; };
 const showNotice = (t) => { notice.hidden = !t; notice.textContent = t || ""; };
 const scrollChat = () => { chat.scrollTop = chat.scrollHeight; };
 
+const AVATAR = '<span class="avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#jebena"/></svg></span>';
+// a message bubble in its row (the bot's row also has the jebena avatar); returns the bubble
 function addMessage(role, text = "") {
+  const row = document.createElement("div");
+  row.className = `msg-row ${role}`;
+  if (role === "bot") row.innerHTML = AVATAR;
   const el = document.createElement("div");
   el.className = `msg ${role}`;
   if (text) el.textContent = text;
-  chat.appendChild(el);
+  row.appendChild(el);
+  chat.appendChild(row);
   scrollChat();
   return el;
 }
+// «📅 من القروب: … — المعلومات بتتغير، …»: the date part as a pill, the reminder as small text
+function sourcesHtml(sources) {
+  const [when, ...rest] = sources.trim().split(" — ");
+  return `<div class="sources"><span class="pill">${escapeHtml(when)}</span>` +
+    (rest.length ? `<small>${escapeHtml(rest.join(" — "))}</small>` : "") + "</div>";
+}
 function fillBot(el, full, done) {
   const [body, sources] = full.split(SOURCES_SEP);
-  el.innerHTML = render(body || "") + (sources ? `<div class="sources">${escapeHtml(sources)}</div>` : "");
+  el.innerHTML = render(body || "") + (sources ? sourcesHtml(sources) : "");
   el.classList.toggle("cursor", !done);
 }
 function addFeedback(el, question, answer) {
   const bar = document.createElement("div");
   bar.className = "actions";
-  for (const [rating, label] of [["up", "👍 مفيد"], ["down", "👎 ما مفيد"]]) {
+  for (const [rating, icon, label] of [["up", "👍", "مفيد"], ["down", "👎", "ما مفيد"]]) {
     const b = document.createElement("button");
-    b.type = "button"; b.textContent = label;
+    b.type = "button"; b.textContent = icon; b.title = label; b.setAttribute("aria-label", label);
     b.onclick = async () => {
       bar.querySelectorAll("button").forEach((x) => (x.disabled = true));
       b.classList.add("chosen");
@@ -149,14 +168,29 @@ function memoryNote(botEl, question) {
   botEl.appendChild(n);
 }
 
+// ---------- phones: once the conversation starts, the chat fills the screen (the phone's back button leaves it)
+const PHONE = window.matchMedia("(max-width: 640px)");
+function openChat() {
+  if (!PHONE.matches || document.body.classList.contains("chat-open")) return;
+  document.body.classList.add("chat-open");
+  window.history.pushState({ zolakChat: 1 }, "");
+}
+function closeChat() { document.body.classList.remove("chat-open"); }
+$("close-chat").onclick = () => { if (window.history.state?.zolakChat) window.history.back(); else closeChat(); };
+window.addEventListener("popstate", closeChat);
+if (PHONE.matches) q.placeholder = "اكتب سؤالك هنا…";   // the long example wraps on phones
+PHONE.addEventListener("change", (e) => { if (!e.matches) closeChat(); });
+
 // ---------- ask
 async function ask(question) {
   question = (question || "").trim();
   if (busy || !question) return;
   busy = true; send.disabled = true;
+  $("topics").hidden = true;
+  openChat();
   addMessage("user", question);
   const botEl = addMessage("bot");
-  botEl.classList.add("cursor");
+  botEl.innerHTML = '<span class="typing" aria-label="زولك بيكتب"><i></i><i></i><i></i></span>';
   let full = "";
   // Watchdog: never leave the input disabled if a reply stalls.
   const watchdog = setTimeout(() => {
@@ -215,9 +249,14 @@ for (const t of TOPICS) {
   const b = document.createElement("button");
   b.type = "button"; b.className = "topic"; b.style.setProperty("--c", t.c);
   b.innerHTML = `<span class="ico" aria-hidden="true">${t.ico}</span><strong>${escapeHtml(t.title)}</strong><small>${escapeHtml(t.hint)}</small>`;
-  b.onclick = () => { document.querySelector(".chat-card").scrollIntoView({ block: "start" }); ask(t.q); };
-  $("topics").appendChild(b);
+  b.onclick = () => { if (!PHONE.matches) $("chat-card").scrollIntoView({ block: "start" }); ask(t.q); };
+  $("topic-grid").appendChild(b);
 }
+$("cta").onclick = (e) => {
+  e.preventDefault();
+  $("chat-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  setTimeout(() => q.focus({ preventScroll: true }), 450);
+};
 form.addEventListener("submit", (e) => { e.preventDefault(); const v = q.value; q.value = ""; autosize(); ask(v); });
 q.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
@@ -226,7 +265,9 @@ function autosize() { q.style.height = "auto"; q.style.height = Math.min(q.scrol
 q.addEventListener("input", autosize);
 $("new-chat").onclick = () => {
   history = []; memoryNoted = false;
-  chat.querySelectorAll(".msg:not(.intro)").forEach((m) => m.remove());
+  chat.querySelectorAll(".msg-row:not(.intro)").forEach((m) => m.remove());
+  $("topics").hidden = false;
+  chat.scrollTop = 0;
 };
 
 if (!CONFIG.backend) showNotice(NOT_READY);
