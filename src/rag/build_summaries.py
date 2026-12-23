@@ -15,7 +15,7 @@ Output: data/processed/kb_summaries.jsonl, data/processed/kb_group.jsonl (indivi
 
 Usage:
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=0,1,2,3 $ZOLAK_VENVS/vllm/bin/python -m src.rag.build_summaries --embed-device cuda
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.rag.build_summaries --embed-device cuda
 """
 from __future__ import annotations
 

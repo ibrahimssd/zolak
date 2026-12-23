@@ -49,6 +49,9 @@ def doc_text(rec: dict) -> str:
     return "\n".join([rec["question"], rec["answer"], *rec.get("facts", []), " ".join(rec.get("german_terms", []))])
 
 
+STANDALONE_SIM = 0.65   # see HybridRetriever.is_standalone
+
+
 @dataclass
 class Hit:
     rec: dict
@@ -72,7 +75,10 @@ class HybridRetriever:
         self.qindex = faiss.read_index(str(qpath)) if qpath.exists() else None
         self.bm25 = BM25Okapi([tokenize(doc_text(r)) for r in self.records])
         # group record id -> summary of its question cluster (a summary consolidates several discussions)
-        self.summary_of = {m: r for r in self.records if r.get("source") == "summary" for m in r.get("members", [])}
+        # (config "summary_swap": false turns this off: in the 2026-12 build the broad summary often replaced the
+        #  exact entry and cost 2.5 points of correctness)
+        self.summary_of = {m: r for r in self.records if r.get("source") == "summary" for m in r.get("members", [])} \
+            if self.cfg.get("summary_swap", True) else {}
         if embed_model is None:
             from sentence_transformers import SentenceTransformer
             embed_model = SentenceTransformer(self.embed_path(), device=device)
@@ -157,6 +163,13 @@ class HybridRetriever:
     reranker = None
     rerank_top = 8
 
+    def is_standalone(self, question: str, min_sim: float = STANDALONE_SIM) -> bool:
+        """The question alone closely matches an entry (cosine >= min_sim): a new question, not a follow-up.
+        Follow-ups («وكم مدته؟», «بالنسبه للاهلي لازم؟») matched at most 0.56 in a check of 36; short new questions
+        have median 0.73."""
+        hits = self.search(question, k=1)
+        return bool(hits) and hits[0].dense_sim >= min_sim
+
     def set_reranker(self, model, top: int = 8) -> None:
         """model: a sentence_transformers CrossEncoder (or anything with .predict(pairs)), or None to switch off."""
         self.reranker, self.rerank_top = model, top
@@ -187,10 +200,38 @@ def accepted_suggestion(question: str, history: list[dict] | None, max_words: in
     return m.group(1).strip() if m else None
 
 
-def retrieval_query(question: str, history: list[dict] | None, max_words: int = 6) -> str:
-    """The text to search with: the question itself, or the previous user question + the question when the question
-    is a follow-up (starts with a follow-up word, or has at most `max_words` words) and there is a previous one."""
-    prev = next((m["content"] for m in reversed(history or []) if m.get("role") == "user" and m.get("content")), "")
-    if prev and (FOLLOWUP_RE.match(question) or len(question.split()) <= max_words):
-        return f"{prev} {question}"
-    return question
+def retrieval_query(question: str, history: list[dict] | None, max_words: int = 6, standalone=None,
+                    max_carry: int = 2) -> str:
+    """The text to search with: the question itself, or, when the question is a follow-up (starts with a follow-up
+    word, or has at most `max_words` words) and there is a previous user question, the earlier questions of its topic
+    + the question. `standalone(question) -> bool` (HybridRetriever.is_standalone) overrides that for a short question
+    that is a new question of its own («التأمين الصحي للطلاب ياتو أحسن؟» after a uni-assist question was searched as
+    uni-assist + insurance, and the model refused; asked again, the previous question was itself and it answered).
+
+    A follow-up of a follow-up keeps the question that started the topic: «شنو أفضل تأمين للطلاب؟» → «وكم بيكلف في
+    الشهر؟» → «طيب والأسرة؟» is searched with all three (with only the previous one, «وكم بيكلف … والأسرة؟», the
+    insurance was lost and the model refused). At most `max_carry` earlier questions; an earlier «ايوه» to an offered
+    topic counts as that topic."""
+    msgs = [m for m in (history or []) if m.get("role") in ("user", "assistant") and m.get("content")]
+
+    def follows(q: str, before: list[dict]) -> bool:
+        if not any(m["role"] == "user" for m in before):
+            return False
+        if not (FOLLOWUP_RE.match(q) or len(q.split()) <= max_words):
+            return False
+        return not (standalone is not None and standalone(q))
+
+    if not follows(question, msgs):
+        return question
+    parts, end = [question], len(msgs)
+    while len(parts) <= max_carry:
+        j = next((i for i in range(end - 1, -1, -1) if msgs[i]["role"] == "user"), None)
+        if j is None:
+            break
+        q, before = msgs[j]["content"], msgs[:j]
+        topic = accepted_suggestion(q, before)
+        parts.append(topic or q)
+        if topic or not follows(q, before):
+            break
+        end = j
+    return " ".join(reversed(parts))

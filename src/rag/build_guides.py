@@ -15,7 +15,7 @@ answer that the retriever can return as a single entry.
 Output: data/processed/kb_guides.jsonl and data/processed/kb_group_guides.jsonl (group KB + guides, for the index)
 Usage:
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=0,1,4,5 LOCAL_EMBED=$ZOLAK_MODELS/zolak-embed-v1 $ZOLAK_VENVS/vllm/bin/python -m src.rag.build_guides
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS LOCAL_EMBED=$ZOLAK_MODELS/zolak-embed-v1 $ZOLAK_VENVS/vllm/bin/python -m src.rag.build_guides
 """
 from __future__ import annotations
 
@@ -117,6 +117,35 @@ def load(path: Path) -> list[dict]:
     return [json.loads(l) for l in path.open(encoding="utf-8")] if path.exists() else []
 
 
+_LINK_STOP = {"www", "com", "de", "org", "net", "en", "ar", "http", "https", "html", "htm", "php", "do", "service",
+              "dienstleistung", "cms", "public", "sites", "news", "extern", "index", "page", "the", "and", "pdf"}
+_TRACKING_RE = re.compile(r"[?&](?:utm_|gclid|gbraid|gad_source|hsa_|etcc_|nw=|kw=|tkcm)")
+
+
+def _link_words(url: str) -> set[str]:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    host = [h for h in u.hostname.split(".")[:-1] if h not in _LINK_STOP] if u.hostname else []
+    words = set(host) | {w for w in re.split(r"[/\-_.%]+", u.path.lower()) if len(w) >= 3 and w.isalpha()}
+    words |= {h for h in host if "-" in h}                      # «uni-assist» as a whole too
+    return {w.lower() for w in words if w.lower() not in _LINK_STOP}
+
+
+def guide_links(links: list[str], text: str, n: int = 3) -> list[str]:
+    """Links of the guide's discussions that belong to what the guide says: a word of the link's host or path
+    («uni-assist», «tk», «sperrkonto», «berlin») appears in the guide. The links of all used discussions were taken
+    before, and the health-insurance guide sent students to the Sperrkonto page. Advertising-tracking parameters
+    (gclid, utm_...) are cut off."""
+    low = text.lower()
+    out = []
+    for u in dict.fromkeys(_TRACKING_RE.split(u, 1)[0] if _TRACKING_RE.search(u) else u for u in links):
+        if u in out:
+            continue
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", low) for w in _link_words(u)):
+            out.append(u)
+    return out[:n]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--index", default="data/index")
@@ -216,7 +245,7 @@ def main() -> None:
         members = sorted({m for r in c["used"] for m in (r.get("members") or [r["id"]])})
         dates = sorted(by_id[m]["date"] for m in members if m in by_id and by_id[m].get("date")) or \
             sorted(r["date"] for r in c["used"])
-        links = list(dict.fromkeys(u for r in c["used"] for u in r.get("links", [])))[:3]
+        links = guide_links([u for r in c["used"] for u in r.get("links", [])], " ".join([quest, ans, *facts]))
         out.append({"id": f"guide-{len(out) + 1}", "source": "guide", "question": quest, "answer": ans,
                     "facts": facts, "members": members, "n_discussions": len(members), "date_from": dates[0],
                     "date": dates[-1], "topic": Counter(r.get("topic", "other") for r in c["used"]).most_common(1)[0][0],

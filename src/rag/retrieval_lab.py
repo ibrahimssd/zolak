@@ -16,8 +16,8 @@ Query sets
 
 Usage:
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=2 LOCAL_EMBED=$ZOLAK_MODELS/zolak-embed-v1 $ZOLAK_VENVS/vllm/bin/python -m src.rag.retrieval_lab cands
-    CUDA_VISIBLE_DEVICES=0,1,4,5 $ZOLAK_VENVS/vllm/bin/python -m src.rag.retrieval_lab judge
+    CUDA_VISIBLE_DEVICES=$ZOLAK_GPU LOCAL_EMBED=$ZOLAK_MODELS/zolak-embed-v1 $ZOLAK_VENVS/vllm/bin/python -m src.rag.retrieval_lab cands
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.rag.retrieval_lab judge
 """
 from __future__ import annotations
 

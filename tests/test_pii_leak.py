@@ -5,6 +5,7 @@ Every artifact that can leave this machine (training data, retrieval KB, FAQ ban
   * no sender phone number (digits) and no member full name from the local PII lexicon
 """
 import json
+import os
 import re
 from pathlib import Path
 
@@ -19,6 +20,9 @@ ARTIFACTS = [
     "data/processed/kb_raw.jsonl", "data/index/kb.jsonl",
     "data/processed/kb_guides.jsonl", "data/processed/kb_group_guides.jsonl",
 ]
+# the KB folder about to be uploaded (scripts/deploy_hf.py --step data --index-dir ...)
+if os.environ.get("LEAK_INDEX_DIR"):
+    ARTIFACTS.append(str(Path(os.environ["LEAK_INDEX_DIR"]) / "kb.jsonl"))
 TEXT_FIELDS = ("text", "question", "answer", "question_sd", "answer_sd", "fact", "facts")
 
 

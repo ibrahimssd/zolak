@@ -39,3 +39,12 @@ def test_untouched():
     assert fix("https://www.daad.de/de/ ما Sperrkonto") == "https://www.daad.de/de/ ما Sperrkonto"
     assert fix("ما بيجيش") == "ما بيجيش"                       # stem unknown to the corpus: left alone
     assert fix("المشكلة مشي عادي") == "المشكلة مشي عادي"       # only whole words
+
+
+def test_joined_conjunction():
+    v = Counter({"يحتاج": 3})
+    assert sudanize_text("وما فيش مشكلة في كدا", v) == "وما في مشكلة في كدا"
+    assert sudanize_text("فمش لازم", v) == "فما لازم"
+    assert sudanize_text("وما يحتاجش", v) == "وما يحتاج"
+    assert sudanize_text("وهذا الكلام", v) == "ودا الكلام"
+    assert sudanize_text("ومشمش", v) == "ومشمش"          # inside a word: untouched

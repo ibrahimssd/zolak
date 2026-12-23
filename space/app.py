@@ -276,7 +276,7 @@ def answer(question: str, history: list | None = None):
         recs = retriever.top_entries(f"{prev} {topic}".strip(), k=TOP_K)
     else:  # a follow-up («بالنسبه للاهلي لازم؟») is searched together with the previous question
         recs = [] if SMALLTALK_RE.match(question) else \
-            retriever.top_entries(retrieval_query(question, hist), k=TOP_K)
+            retriever.top_entries(retrieval_query(question, hist, standalone=retriever.is_standalone), k=TOP_K)
     print(f"retrieved: {[r['id'] for r in recs]}{' (suggested topic)' if topic else ''}", flush=True)
     msgs = build_messages(asked, recs, hist)
     text = ""

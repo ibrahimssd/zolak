@@ -40,3 +40,6 @@ report/
 # server secrets (written on the VM by deploy/oracle/setup.sh)
 deploy/oracle/.env
 *secrets.env
+
+# machine-specific settings (GPU choice)
+scripts/env.local.sh

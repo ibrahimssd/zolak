@@ -12,7 +12,7 @@ Output: data/processed/kb_audited.jsonl, qa_audited.jsonl, eval_audited.jsonl (s
         data/interim/audit.jsonl (teacher verdicts, for review)
 Usage:
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=0,1,2,3 $ZOLAK_VENVS/vllm/bin/python -m src.rag.audit_kb
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.rag.audit_kb
 """
 from __future__ import annotations
 

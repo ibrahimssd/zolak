@@ -12,6 +12,7 @@ import re
 from collections import Counter
 
 _W = r"(?<![\w])"
+_WC = r"(?:(?<![\w])|(?<=(?<![\w])[وف]))"   # word start, also after a joined «و»/«ف» («وما فيش», «فمش»)
 _E = r"(?![\w])"
 _AR = "[ء-ي]"   # Arabic letters (no digits, no Latin)
 
@@ -21,12 +22,12 @@ def _give(m: re.Match) -> str:  # Gulf «يعطيك» -> Sudanese «يدّيك»
 
 
 RULES = [
-    (re.compile(_W + r"ما ?فيش" + _E), "ما في"),
-    (re.compile(_W + r"مش" + _E), "ما"),
+    (re.compile(_WC + r"ما ?فيش" + _E), "ما في"),
+    (re.compile(_WC + r"مش" + _E), "ما"),
     (re.compile(_W + r"مو" + _E), "ما"),
-    (re.compile(_W + r"هذي" + _E), "دي"),
-    (re.compile(_W + r"هذه" + _E), "دي"),
-    (re.compile(_W + r"هذا" + _E), "دا"),
+    (re.compile(_WC + r"هذي" + _E), "دي"),
+    (re.compile(_WC + r"هذه" + _E), "دي"),
+    (re.compile(_WC + r"هذا" + _E), "دا"),
     (re.compile(_W + r"دلوقتي" + _E), "هسي"),
     (re.compile(_W + r"[إا]زاي" + _E), "كيف"),
     (re.compile(_W + r"كده" + _E), "كدا"),        # Sudanese spelling
@@ -36,7 +37,7 @@ RULES = [
     (re.compile(_W + r"(بي|بت|ي|ت)عطي(ك|كم|ه|ها|هم|ني)?" + _E), _give),
 ]
 # Egyptian negation circumfix «ما ...ش» (also joined: «ماكانوش»)
-NEG_SH = re.compile(_W + r"ما ?(" + _AR + r"{2,})ش" + _E)
+NEG_SH = re.compile(_WC + r"ما ?(" + _AR + r"{2,})ش" + _E)
 # real words that end in ش: never strip
 PROTECT = {"فتش", "بفتش", "يفتش", "تفتش", "نفتش", "بيفتش", "بتفتش", "عاش", "بعيش", "يعيش", "تعيش", "نعيش",
            "بيعيش", "بتعيش", "غش", "بغش", "يغش", "بيغش", "نقاش", "نقش", "رش", "كاش", "كش", "طش", "هش", "دش", "فاش",

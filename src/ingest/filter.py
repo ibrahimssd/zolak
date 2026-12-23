@@ -163,9 +163,11 @@ def run(msgs: list[dict]) -> list[dict]:
                 flags.append("duplicate")
             else:
                 seen[key] = m["id"]
+        if m.get("attachment"):   # a shared file (anonymize.ATTACH_TEXT): stays in its discussion, never a question
+            flags = []
         m["flags"] = flags
         m["keep"] = not (set(flags) & DROP)
-        m["is_question"] = m["keep"] and is_question(m["text"])
+        m["is_question"] = m["keep"] and not m.get("attachment") and is_question(m["text"])
     return msgs
 
 

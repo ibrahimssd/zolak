@@ -9,7 +9,8 @@ Layers:
   6. optional Arabic NER (CAMeLBERT) for person names written in Arabic script -> [اسم]
 
 Input : data/interim/parsed.jsonl   (PII)
-Output: data/interim/anon.jsonl      (anonymized, kind=="message" only)
+Output: data/interim/anon.jsonl      (anonymized, kind=="message" only, plus one line per shared PDF that
+                                     data/raw/attachments.json allows: text ATTACH_TEXT, field "attachment")
         data/interim/anon_audit.txt  (sample for manual spot-check)
         data/interim/pii_lexicon.json (PII strings for the leak test — local only)
 
@@ -43,7 +44,17 @@ NAME_TOKEN_STOP = {
     "bad", "jay", "wiz", "emy", "ibn", "bin", "abu", "umm", "das", "der", "die", "sun", "star", "king",
     "queen", "boss", "love", "life", "hope", "angel", "doctor", "student", "engineer", "habibi",
     "man", "hem", "zee", "ytm",
+    # e-mail parts and cities used in display names
+    "com", "gmail", "hotmail", "yahoo", "outlook", "www", "kassel", "brandenburg", "dresden", "german", "media",
+    "ramadan", "islam", "reel", "don",
+    # Arabic everyday / religious words used as nicknames («في سبيل الله»): scrubbing them would damage the text.
+    # «علي» is mostly «على» in the chat; a real name in context is still caught by the NER pass.
+    "الله", "اللهم", "اكبر", "أكبر", "سبيل", "علي", "الدين", "امي", "أمي", "معمل", "بروفيسر", "الصيدلاني",
+    "آنسة", "انسة", "الحمدالله", "الحمد", "ارحم", "عابر", "اسلام", "إسلام", "أواه", "الجوهرة", "وابي", "حسن", "عمر",
 }
+# iPhone system lines that the tilde pattern could mistake for names, and e-mail addresses used as display names
+NOT_A_NAME_RE = re.compile(r"(?i)\b(?:changed their|phone number|joined using|group link|tap to|message or)\b|"
+                           r"@|\b(?:gmail|hotmail|yahoo|outlook)\b|\.com\b")
 EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿\U0001F1E6-\U0001F1FF‍️⃣]+")
 TILDE_NAME_RE = re.compile(
     r"~\s?([^~\n]+?)(?=\s+(?:added|was added|removed|left|joined|changed|pinned|and)\b|,|$)"
@@ -95,7 +106,10 @@ def build_name_lexicon(records: list[dict]) -> tuple[set[str], set[str]]:
                 t = m.group(1).strip()
                 if t.startswith("~"):
                     full.add(clean_name(t.lstrip("~")))
-    full = {f for f in full if is_namelike(f) and f.lower() not in NAME_TOKEN_STOP}
+    full = {f for f in full if is_namelike(f) and f.lower() not in NAME_TOKEN_STOP and not NOT_A_NAME_RE.search(f)}
+    # a "name" made only of stop words and short particles («في سبيل الله») is a phrase, not a person
+    full = {f for f in full if any(is_namelike(t) and t.lower() not in NAME_TOKEN_STOP
+                                   for t in re.split(r"[\s_.\-]+", f))}
     tokens: set[str] = set()
     for f in full:
         for t in re.split(r"[\s_.\-]+", f):
@@ -200,13 +214,49 @@ class ArabicNER:
         return out
 
 
-def anonymize(records: list[dict], salt: bytes, use_ner: bool = False) -> tuple[list[dict], Counter, dict]:
+ATTACH_TEXT = "📎 [شارك ملف PDF]"
+VOICE_PREFIX = "🎤 (رسالة صوتية، نص تلقائي): "   # the teacher knows the words may be mis-heard
+_LOOP_RE = re.compile(r"(?<!\S)((?:\S+\s+){0,5}?\S+)(?:\s+\1){2,}(?!\S)")
+
+
+def clean_transcript(text: str) -> str:
+    """Speech recognition can loop on a phrase (×5-11 in 5% of notes): keep one copy."""
+    prev = None
+    while prev != text:
+        prev, text = text, _LOOP_RE.sub(r"\1", text)
+    return " ".join(text.split())
+
+
+def with_transcripts(records: list[dict], transcripts: dict[str, str]) -> list[dict]:
+    """Voice notes with a transcript become text messages at their place in the chat (then anonymized like all)."""
+    out = []
+    for r in records:
+        t = transcripts.get(r.get("media") or "") if r["kind"] == "audio" else None
+        out.append({**r, "kind": "message", "text": VOICE_PREFIX + clean_transcript(t), "voice": True}
+                   if t and t.strip() else r)
+    return out
+
+
+def attachment_key(media: str) -> str:
+    """Stable id of a shared file: f + its WhatsApp sequence number (the file name itself may carry names)."""
+    return f"f{int(media.split('-', 1)[0])}"
+
+
+def anonymize(records: list[dict], salt: bytes, use_ner: bool = False,
+              attachments: dict | None = None) -> tuple[list[dict], Counter, dict]:
     sender_ids = {norm_key(r["sender"]): speaker_id(salt, r["sender"]) for r in records if r.get("sender")}
     full, tokens = build_name_lexicon(records)
     name_re = compile_name_re(full, tokens)
     totals: Counter = Counter()
     out: list[dict] = []
     for r in records:
+        if r["kind"] == "file" and r.get("media") and attachments:
+            key = attachment_key(r["media"])
+            if attachments.get(key, {}).get("allowed"):
+                # the file itself never reaches the teacher: only the fact that it was shared, where it was shared
+                out.append({"id": r["id"], "ts": r["ts"], "speaker": sender_ids[norm_key(r["sender"])],
+                            "text": ATTACH_TEXT, "edited": False, "mentions": [], "pii": {}, "attachment": key})
+            continue
         if r["kind"] != "message":
             continue
         counts: dict = {}
@@ -223,12 +273,14 @@ def anonymize(records: list[dict], salt: bytes, use_ner: bool = False) -> tuple[
             "id": r["id"], "ts": r["ts"], "speaker": sender_ids[norm_key(r["sender"])],
             "text": t, "edited": r["edited"], "mentions": targets, "pii": counts,
         })
+        if r.get("voice"):
+            out[-1]["voice"] = True
     if use_ner:
         ner = ArabicNER()
         counts: dict = {}
-        texts = ner.scrub([m["text"] for m in out], counts)
+        texts = ner.scrub([m["text"] if not m.get("attachment") else "" for m in out], counts)
         for m, t in zip(out, texts):
-            if t != m["text"]:
+            if not m.get("attachment") and t != m["text"]:
                 m["pii"]["ner_name"] = m["pii"].get("ner_name", 0) + t.count(pii.PH_NAME) - m["text"].count(pii.PH_NAME)
                 m["text"] = t
         totals.update(counts)
@@ -246,10 +298,19 @@ def main() -> None:
     ap.add_argument("--out", default="data/interim/anon.jsonl")
     ap.add_argument("--ner", action="store_true", help="also run Arabic NER for person names")
     ap.add_argument("--audit-n", type=int, default=200)
+    ap.add_argument("--attachments", default="data/raw/attachments.json",
+                    help="shared PDFs that may be offered with an answer ({key: {media, allowed, title}}); private")
+    ap.add_argument("--transcripts", default="",
+                    help="voice-note transcripts (src/asr/transcribe.py) to include as messages; empty = leave them out")
     args = ap.parse_args()
 
     records = [json.loads(l) for l in open(args.input, encoding="utf-8")]
-    out, totals, lexicon = anonymize(records, load_salt(), use_ner=args.ner)
+    if args.transcripts:
+        tr = {r["media"]: r["text"] for r in map(json.loads, open(args.transcripts, encoding="utf-8"))}
+        records = with_transcripts(records, tr)
+        print(f"voice notes included as messages: {sum(bool(r.get('voice')) for r in records)}")
+    att = json.load(open(args.attachments, encoding="utf-8")) if Path(args.attachments).exists() else None
+    out, totals, lexicon = anonymize(records, load_salt(), use_ner=args.ner, attachments=att)
 
     p = Path(args.out)
     with p.open("w", encoding="utf-8") as f:

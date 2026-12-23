@@ -61,3 +61,44 @@ def test_no_offer_or_new_question():
     assert accepted_suggestion("كيف أجدد الإقامة في Ausländerbehörde وشنو الأوراق المطلوبة؟", _offer(OFFER)) is None
     assert accepted_suggestion("بالنسبه للاهلي لازم؟", _offer(OFFER)) is None
     assert accepted_suggestion("ايوه", []) is None
+
+
+def test_short_standalone_question_is_not_combined():
+    """A short question that is a new question of its own is searched alone (the retriever decides)."""
+    hist = [{"role": "user", "content": "كيف أقدم ماستر في ألمانيا عن طريق uni-assist؟"},
+            {"role": "assistant", "content": "بتعمل حساب في uni-assist ..."}]
+    q = "التأمين الصحي للطلاب ياتو أحسن؟"
+    assert retrieval_query(q, hist, standalone=lambda s: True) == q
+    assert retrieval_query("وكم مدته؟", hist, standalone=lambda s: False).startswith("كيف أقدم ماستر")
+
+
+INS = [{"role": "user", "content": "شنو أفضل تأمين صحي للطلاب؟"}, {"role": "assistant", "content": "TK أو AOK ..."},
+       {"role": "user", "content": "وكم بيكلف في الشهر؟"}, {"role": "assistant", "content": "حوالي ١٤٠ يورو ..."}]
+
+
+def test_followup_of_followup_keeps_the_topic():
+    assert retrieval_query("طيب والأسرة؟", INS) == "شنو أفضل تأمين صحي للطلاب؟ وكم بيكلف في الشهر؟ طيب والأسرة؟"
+    # same with the retriever's check, which finds neither short question standalone
+    assert retrieval_query("طيب والأسرة؟", INS, standalone=lambda q: False).startswith("شنو أفضل تأمين")
+
+
+def test_carry_stops_at_a_new_question():
+    hist = [{"role": "user", "content": "كيف أقدم ماستر في ألمانيا عن طريق uni-assist؟"},
+            {"role": "assistant", "content": "..."}] + INS
+    assert retrieval_query("طيب والأسرة؟", hist) == "شنو أفضل تأمين صحي للطلاب؟ وكم بيكلف في الشهر؟ طيب والأسرة؟"
+    # a short earlier question the retriever finds standalone starts the topic
+    h = [{"role": "user", "content": "كيف أقدم ماستر في ألمانيا عن طريق uni-assist؟"}, {"role": "assistant", "content": "..."},
+         {"role": "user", "content": "التأمين الصحي للطلاب ياتو أحسن؟"}, {"role": "assistant", "content": "..."}]
+    sa = lambda q: q.startswith("التأمين")
+    assert retrieval_query("وكم بيكلف؟", h, standalone=sa) == "التأمين الصحي للطلاب ياتو أحسن؟ وكم بيكلف؟"
+
+
+def test_carry_is_capped():
+    h = [{"role": "user", "content": f"وكم {i}؟"} for i in range(5)]
+    assert retrieval_query("طيب والأسرة؟", h) == "وكم 3؟ وكم 4؟ طيب والأسرة؟"
+
+
+def test_carry_uses_an_accepted_topic():
+    h = [{"role": "user", "content": "هل الشنطة الكبيرة مسموحة؟"}, {"role": "assistant", "content": OFFER},
+         {"role": "user", "content": "ايوه"}, {"role": "assistant", "content": "AJet بتسمح بشنطة ظهر ..."}]
+    assert retrieval_query("وكم وزنها؟", h) == "شروط الشنطة الظهر مع AJet وPegasus وكم وزنها؟"

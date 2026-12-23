@@ -103,7 +103,8 @@ def main() -> None:
 
     if "data" in steps:
         # privacy gate: never upload a KB that fails the leak test
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_pii_leak.py"], cwd=ROOT)
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_pii_leak.py"], cwd=ROOT,
+                           env={**os.environ, "LEAK_INDEX_DIR": str(Path(args.index_dir).resolve())})
         if r.returncode != 0:
             sys.exit("leak test failed — not uploading the KB")
         api.create_repo(data_repo, repo_type="dataset", private=True, exist_ok=True)

@@ -14,7 +14,7 @@ Output (prompt-completion format for TRL): data/processed/sft_train.jsonl, sft_v
            data/interim/sft_targets.jsonl (every teacher target with its verdicts, for review)
 Usage:
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=0,1,4,5 $ZOLAK_VENVS/vllm/bin/python -m src.train.make_sft_data
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.train.make_sft_data
 """
 from __future__ import annotations
 

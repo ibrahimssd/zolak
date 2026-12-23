@@ -69,7 +69,8 @@ def build_messages(question: str, records: list[dict], history: list[dict] | Non
 # Links: the reply may only show URLs that the retrieved group entries contain (used by the app, the SFT
 # data builder and the eval, so all three filter answers the same way).
 URL_RE = re.compile(r"https?://[^\s<>\"'،)]+")
-LINK_LABEL_RE = re.compile(r"\s*(?:الرابط الرسمي|الرابط|رابط)\s*:\s*(?=$|\n)")
+# a link label left empty once its URL is removed: «رابط:», «الرابط الرسمي:», «رابط التسجيل في uni-assist: .»
+LINK_LABEL_RE = re.compile(r"[ \t]*(?:ال)?(?:رابط|روابط|لينك)[^.!؟?\n:]{0,60}:[ \t]*[.,،]?[ \t]*(?=$|\n)")
 
 
 def guard_links(text: str, recs: list[dict], final: bool = False) -> str:

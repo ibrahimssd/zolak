@@ -69,7 +69,7 @@ def build_threads(msgs: list[dict], window_h: float, gap_h: float, max_msgs: int
             last = t
             k += 1
 
-        others = [m for m in follow if m["speaker"] != asker]
+        others = [m for m in follow if m["speaker"] != asker and not m.get("attachment")]
         if not others:
             continue
 
@@ -81,10 +81,13 @@ def build_threads(msgs: list[dict], window_h: float, gap_h: float, max_msgs: int
             return roles[spk]
 
         def item(m: dict, part: str) -> dict:
-            return {
+            it = {
                 "id": m["id"], "role": role(m["speaker"]), "part": part, "ts": m["ts"], "text": m["text"],
                 "mentions_asker": asker in m.get("mentions", []),
             }
+            if m.get("attachment"):
+                it["attachment"] = m["attachment"]
+            return it
 
         context = [item(m, "prelude") for m in prelude] + [item(m, "question") for m in anchors] \
             + [item(m, "reply") for m in follow]

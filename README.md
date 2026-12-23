@@ -21,14 +21,16 @@ question.
 
 Offline, on our own server:
 
-1. The WhatsApp export is anonymized before anything else happens: names, phone numbers, emails, account numbers
-   and private links are removed.
-2. Messages are grouped into questions and their replies (2,779 answered questions).
+1. The WhatsApp export (July 2021 to December 2026, about 40,000 messages) is anonymized before anything else
+   happens: names, phone numbers, emails, account numbers and private links are removed.
+2. Messages are grouped into questions and their replies (7,725 answered questions), plus 936 long informative posts.
 3. A large open model (Qwen3-235B, running locally) turns each thread into a short question and answer. It then
-   checks every claim against the original discussion and removes what the discussion doesn't support; 1,318 entries
-   are kept.
-4. Questions that keep coming back get one summary each (183 summaries): what most people said, where they
-   disagreed, and when.
+   checks every claim against the original discussion and removes what the discussion doesn't support; 3,250 entries
+   are kept. When a new export arrives, discussions that haven't changed keep their earlier entries and only new or
+   changed ones go to the model again.
+4. Questions that keep coming back get one summary each (479 summaries): what most people said, where they
+   disagreed, and when. Each broad topic (visa, Sperrkonto, recognition of documents, ...) also gets a short guide
+   (51 guides). Summaries and guides are searched like any other entry; they never replace an exact match.
 5. A dialect normalizer replaces Egyptian, Gulf and formal forms with Sudanese ones.
 
 When you ask a question:
@@ -47,26 +49,36 @@ Browser ─► GitHub Pages (web/) ─► Hugging Face Space, CPU (space/): find
 
 ## How well it works
 
-We tested it on 566 questions it had never seen: 129 held-out questions from the group, each also reworded three
-ways (formal Arabic, casual Sudanese, and Arabic mixed with German or English), plus 50 questions the group never
-answered. The teacher model graded every answer:
+We tested it on two sets of questions it had never seen, and the teacher model graded every answer:
 
-| | |
-|---|---|
-| Answers with no claim that the entries don't support | 91% |
-| Correct against the reference answer (partly correct counts half) | 92% |
-| Answers that name an office the entries don't mention | 1% |
-| Answers with non-Sudanese dialect forms | 0.2% |
+- **Set A, 564 questions:** 129 held-out questions from the group, each also reworded three ways (formal Arabic,
+  casual Sudanese, and Arabic mixed with German or English), plus 50 questions the group never answered.
+- **Set B, 480 questions:** 120 discussions from the newest and oldest parts of the export, each asked as written,
+  in casual Sudanese, as a few keywords, and in Arabizi (Arabic in Latin letters).
 
-The weak spot: when the two entries are on the right topic but don't actually answer the question, Zolak sometimes
-answers anyway instead of saying it doesn't know (35 of 88 such cases). The grader is a model, not a person, so
-feedback from students is the check that matters most.
+| | Set A | Set B |
+|---|---|---|
+| Answers with no claim that the entries don't support | 90% | 93% |
+| Correct against the reference answer (partly correct counts half) | 84% | 84% |
+| Answers that name an office the entries don't mention | 0.8% | 1.1% |
+| Answers with non-Sudanese dialect forms | 0.2% | 0.4% |
+
+The weak spots:
+
+- Questions written in Arabizi ("3ayez a3rif ...") are answered correctly only 58% of the time; search often misses
+  the right entry for them.
+- Many topics were discussed several times, and search sometimes picks a similar discussion that answers a slightly
+  different question.
+- When the two entries are on the right topic but don't actually answer the question, Zolak sometimes answers anyway
+  instead of saying it doesn't know (35 of 100 such cases in set A).
+
+The grader is a model, not a person, so feedback from students is the check that matters most.
 
 ## Feedback
 
 Every answer has 👍 and 👎. After a 👎 the page asks «أها الصح شنو؟» ("so what's right?"), and the student can write
 the correct answer from their own experience. Ratings and corrections go to a private dataset and, once anonymized,
-help train the next version.
+help improve the model.
 
 ## Privacy
 
@@ -92,6 +104,7 @@ after another.
 | `src/ingest/` | Parsing the export, anonymization, filtering, question threads, distillation with the teacher model |
 | `src/rag/` | Link repair, the claim-by-claim audit, summaries, dialect normalization, embedder fine-tuning, the search index |
 | `src/train/` | Training data, LoRA fine-tuning, evaluation, the dialect meter |
+| `src/asr/` | Speech recognition for the group's voice notes (Omnilingual ASR); not in the knowledge base yet |
 | `space/` | The public Space: search, prompt, dialect and link filters, feedback |
 | `space_gpu/` | The private GPU worker that runs the model |
 | `web/` | The chat page served by GitHub Pages |
@@ -100,14 +113,14 @@ after another.
 
 ## Running the pipeline
 
-For maintainers with access to the export and GPUs. The teacher-model steps need four large GPUs; the top of each
-script says which environment and GPUs it expects.
+For maintainers with access to the export. The top of each script says which environment it expects.
 
 ```bash
 scripts/make_venvs.sh                      # once per machine
 source scripts/env.sh                      # caches, models and data on large storage
 
 scripts/preprocess.sh export.txt           # parse, anonymize, filter, threads, leak test
+python -m src.ingest.reuse_previous --prev <snapshot of the previous run>   # new export: reuse unchanged threads
 python -m src.ingest.distill               # teacher: threads → questions and answers
 python -m src.ingest.postprocess           # quality gates, de-duplication, held-out test split
 python -m src.rag.fix_links                # repair and check every link
@@ -117,15 +130,17 @@ python -m src.rag.sudanize_kb              # dialect normalizer over the knowled
 python -m src.rag.build_index --kb data/processed/kb_group.jsonl
 python -m src.ingest.paraphrase_kb         # teacher: rewordings and unanswerable questions
 python -m src.rag.finetune_embedder train --out $ZOLAK_MODELS/zolak-embed-v1
-python -m src.rag.build_index --kb data/processed/kb_group.jsonl \
+python -m src.rag.build_guides             # teacher: one short guide per broad topic
+python -m src.rag.build_index --kb data/processed/kb_group_guides.jsonl --no-summary-swap \
     --embed-model $ZOLAK_MODELS/zolak-embed-v1 --embed-repo <user>/zolak-models
 python -m src.train.make_sft_data          # teacher: answers written from the retrieved entries
-python -m src.train.sft_lora --run <name>  # LoRA fine-tune of ALLaM-7B, merged into zolak-allam-<name>
-python -m src.train.eval_rag prep          # then: gen --name <name> --model <dir>, judge --names <name>
+python -m src.train.sft_lora              # LoRA fine-tune of ALLaM-7B, merged into $ZOLAK_MODELS/zolak-allam
+python -m src.train.eval_rag prep          # then: gen --name zolak --model $ZOLAK_MODELS/zolak-allam, judge --names zolak
+python -m src.train.new_topic_tests make   # set B: questions about discussions a new export adds
 
 python scripts/deploy_hf.py --step embed   # fine-tuned embedder (private)
-python scripts/deploy_hf.py --step weights --model-subdir zolak-allam-<name>
+python scripts/deploy_hf.py --step weights --model-subdir zolak-allam
 python scripts/deploy_hf.py --step data    # search index, only after the leak test passes
-python scripts/deploy_hf.py --step gpu --model-subdir zolak-allam-<name>
-python scripts/deploy_hf.py --step space --model-subdir zolak-allam-<name>
+python scripts/deploy_hf.py --step gpu --model-subdir zolak-allam
+python scripts/deploy_hf.py --step space --model-subdir zolak-allam
 ```

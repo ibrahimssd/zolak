@@ -21,7 +21,8 @@ from retriever import HybridRetriever, doc_text  # noqa: E402
 EMBED_MODEL = "BAAI/bge-m3"
 
 
-def build(kb_path: Path, out_dir: Path, device: str, embed_model: str = EMBED_MODEL, embed_repo: str = ""):
+def build(kb_path: Path, out_dir: Path, device: str, embed_model: str = EMBED_MODEL, embed_repo: str = "",
+          summary_swap: bool = True):
     import faiss
     from sentence_transformers import SentenceTransformer
 
@@ -44,6 +45,8 @@ def build(kb_path: Path, out_dir: Path, device: str, embed_model: str = EMBED_MO
            "n_records": len(records)}
     if embed_repo:
         cfg["embed_repo"] = embed_repo
+    if not summary_swap:
+        cfg["summary_swap"] = False
     (out_dir / "config.json").write_text(json.dumps(cfg, indent=1))
     print(f"indexed {len(records)} records (dim {emb.shape[1]}) -> {out_dir}")
     return model
@@ -69,8 +72,11 @@ def main() -> None:
     ap.add_argument("--eval-paraphrases", default="")
     ap.add_argument("--embed-model", default=EMBED_MODEL, help="Hub id or local folder of a fine-tuned embedder")
     ap.add_argument("--embed-repo", default="", help="private model repo that holds the fine-tuned embedder folder")
+    ap.add_argument("--no-summary-swap", action="store_true",
+                    help="the retriever keeps an exact hit instead of replacing it by its cluster's summary")
     args = ap.parse_args()
-    model = build(Path(args.kb), Path(args.out), args.device, args.embed_model, args.embed_repo)
+    model = build(Path(args.kb), Path(args.out), args.device, args.embed_model, args.embed_repo,
+                  summary_swap=not args.no_summary_swap)
     if args.eval_paraphrases:
         evaluate(Path(args.out), Path(args.eval_paraphrases), model)
 

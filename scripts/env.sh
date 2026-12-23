@@ -11,6 +11,14 @@ export PIP_CACHE_DIR="$ZOLAK_STORAGE/pip_cache"
 export TMPDIR="$ZOLAK_STORAGE/tmp"
 export CUDA_DEVICE_ORDER=PCI_BUS_ID   # CUDA ids == nvidia-smi ids (needed when picking GPUs by index)
 
+# Which GPUs to use is machine-specific: set it in scripts/env.local.sh (not in git), e.g.
+#   export ZOLAK_TEACHER_GPUS=0,1,2,3   # the teacher model (vLLM; as many GPUs as --tp)
+#   export ZOLAK_GPU=0                  # one GPU: our model, LoRA training, embeddings, speech recognition
+_env_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+[ -f "$_env_dir/env.local.sh" ] && source "$_env_dir/env.local.sh"
+export ZOLAK_TEACHER_GPUS="${ZOLAK_TEACHER_GPUS:-0,1,2,3}"
+export ZOLAK_GPU="${ZOLAK_GPU:-0}"
+
 export ZOLAK_MODELS="$ZOLAK_STORAGE/models"            # merged / GGUF models
 export ZOLAK_CHECKPOINTS="$ZOLAK_STORAGE/checkpoints"  # LoRA training runs
 export ZOLAK_VENVS="$ZOLAK_STORAGE/venvs"              # vllm + training venvs

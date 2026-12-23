@@ -14,9 +14,9 @@
 Usage:
     source scripts/env.sh
     $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag prep
-    CUDA_VISIBLE_DEVICES=2 $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag gen --name v2 --model $ZOLAK_MODELS/zolak-allam-v2
-    CUDA_VISIBLE_DEVICES=2 $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag gen --name v4 --model $ZOLAK_MODELS/zolak-allam-v4
-    CUDA_VISIBLE_DEVICES=0,1,4,5 $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag judge --names v2 v4
+    CUDA_VISIBLE_DEVICES=$ZOLAK_GPU $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag gen --name v2 --model $ZOLAK_MODELS/zolak-allam-v2
+    CUDA_VISIBLE_DEVICES=$ZOLAK_GPU $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag gen --name v4 --model $ZOLAK_MODELS/zolak-allam-v4
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.train.eval_rag judge --names v2 v4
 """
 from __future__ import annotations
 
@@ -134,7 +134,8 @@ def cmd_gen(args) -> None:
     llm = LLM(model=args.model, tensor_parallel_size=1, max_model_len=4096, gpu_memory_utilization=0.85,
               dtype="bfloat16")
     params = SamplingParams(temperature=0.0, max_tokens=args.max_tokens, repetition_penalty=1.1)
-    outs = llm.chat([build_messages(t["query"], t["ctx"]) for t in tests], params, use_tqdm=True)
+    extra = {"chat_template_kwargs": {"enable_thinking": False}} if args.no_thinking else {}
+    outs = llm.chat([build_messages(t["query"], t["ctx"]) for t in tests], params, use_tqdm=True, **extra)
     from dialect_fix import build_vocab, sudanize_text   # the app's dialect normalizer (vocabulary of the index)
     vocab = build_vocab([" ".join([r["question"], r["answer"], *r.get("facts", [])])
                          for r in load(Path(args.index) / "kb.jsonl")])
@@ -246,6 +247,7 @@ def main() -> None:
     g.add_argument("--model", required=True)
     g.add_argument("--index", default="data/index", help="its kb.jsonl gives the normalizer's vocabulary")
     g.add_argument("--max-tokens", type=int, default=300, help="as the GPU worker's MAX_NEW_TOKENS")
+    g.add_argument("--no-thinking", action="store_true", help="models with a thinking mode (Qwen3.5): switch it off")
     j = sub.add_parser("judge")
     j.add_argument("--names", nargs="+", required=True)
     j.add_argument("--tp", type=int, default=4)

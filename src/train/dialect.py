@@ -13,6 +13,7 @@ import re
 
 W = r"(?<!\w)"
 E = r"(?!\w)"
+WC = r"(?:(?<!\w)|(?<=(?<!\w)[وف]))"   # also after a joined «و»/«ف» («وما فيش», «ومش»)
 
 SUDANESE = [
     "عشان", "علشان", "داير", "دايرة", "دايره", "دايرين", "زول", "زولة", "ياتو", "ياتا", "شنو", "كدا", "برضو", "برضه",
@@ -29,12 +30,12 @@ OTHER = [
     "هيك", "بدك", "بدي", "شو", "منيح", "هلق", "هلأ",
 ]
 # Egyptian -ش negation (ما تبقاش، ما يضيعش)
-OTHER_PATTERNS = [re.compile(r"(?<!\w)ما \w{2,}ش(?!\w)")]
+OTHER_PATTERNS = [re.compile(WC + r"ما \w{2,}ش(?!\w)")]
 FOREIGN = re.compile("[Ѐ-ӿ֐-׿ऀ-෿぀-ヿ㐀-鿿가-힯]")
 # Note: "كده"/"ده" are shared Sudanese/Egyptian; "كده" counted as other, "كدا"/"ده" as Sudanese — keep it rough.
 
 SD_RE = re.compile(W + "(?:" + "|".join(map(re.escape, sorted(SUDANESE, key=len, reverse=True))) + ")" + E)
-OTHER_RE = re.compile(W + "(?:" + "|".join(map(re.escape, sorted(OTHER, key=len, reverse=True))) + ")" + E)
+OTHER_RE = re.compile(WC + "(?:" + "|".join(map(re.escape, sorted(OTHER, key=len, reverse=True))) + ")" + E)
 
 
 def score(text: str) -> dict:

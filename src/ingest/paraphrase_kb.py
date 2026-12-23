@@ -16,7 +16,7 @@ Output: data/processed/paraphrases.jsonl
   {"id": null, "style": nearmiss|offtopic, "query", "split": train|eval}
 Usage (after build_summaries and a bge-m3 index of kb_group.jsonl):
     source scripts/env.sh
-    CUDA_VISIBLE_DEVICES=0,1,4,5 $ZOLAK_VENVS/vllm/bin/python -m src.ingest.paraphrase_kb
+    CUDA_VISIBLE_DEVICES=$ZOLAK_TEACHER_GPUS $ZOLAK_VENVS/vllm/bin/python -m src.ingest.paraphrase_kb
 """
 from __future__ import annotations
 
