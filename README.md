@@ -80,8 +80,8 @@ Every answer has 👍 and 👎. After a 👎 the page asks «أها الصح ش�
 or record the correct answer from their own experience. Students can also share an experience or correct something
 without asking a question first («شارك تجربتك», "share your experience"), in writing or as a voice note of up to
 three minutes. Everything goes to a private dataset: ratings and corrections in `data/`, shared experiences in
-`experiences/`, recordings in `voice/`. Once transcribed and anonymized, it helps improve the model and the
-knowledge base.
+`experiences/`, recordings in `voice/`. `python -m src.ingest.contrib` transcribes the recordings, anonymizes
+everything and then deletes the recordings; the result helps improve the model and the knowledge base.
 
 ## Privacy
 
@@ -92,8 +92,8 @@ knowledge base.
 - CI runs `scripts/pii_scan.py` on every push, so chat lines or personal data can't end up in the repository.
 - Feedback stores the question, the answer, the rating, the IDs of the two entries used and, if given, the
   correction. A shared experience stores the text, the topic and month the student picked, and the recording if
-  there is one. A recording is a person's voice: it stays in the private dataset and is used only after it has been
-  transcribed and anonymized. No IP address or user information is stored; the limit on how much one visitor can
+  there is one. A recording is a person's voice: it stays in the private dataset until it has been transcribed,
+  then it is deleted together with its stored file, and only the anonymized transcript is kept. No IP address or user information is stored; the limit on how much one visitor can
   send per hour is counted in memory and never saved.
 
 ## Cost
@@ -149,4 +149,7 @@ python scripts/deploy_hf.py --step weights --model-subdir zolak-allam
 python scripts/deploy_hf.py --step data    # search index, only after the leak test passes
 python scripts/deploy_hf.py --step gpu --model-subdir zolak-allam
 python scripts/deploy_hf.py --step space --model-subdir zolak-allam
+
+python -m src.ingest.contrib               # students' shared experiences and corrections from the page:
+                                           # transcribe, anonymize, then delete the recordings
 ```

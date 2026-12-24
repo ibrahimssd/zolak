@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "space"))
 from contrib import (DailyBytes, RateLimit, clean_text, clean_topic, clean_when, client_key,  # noqa: E402
-                     correction_with_voice, experience_row, sniff_audio, voice_name)
+                     correction_with_voice, experience_row, feedback_scheduler, sniff_audio, voice_name)
 
 
 def test_sniff_audio_accepts_browser_recordings_only():
@@ -66,3 +66,32 @@ def test_rate_limit_forgets_old_visitors():
 def test_daily_byte_budget():
     b = DailyBytes(limit=100)
     assert b.take(60) and not b.take(50) and b.take(40)
+
+
+def test_scheduler_removes_pushed_recordings(tmp_path, monkeypatch):
+    """After a push, recordings leave the gateway's disk; rows stay (they keep growing); a failed push removes nothing."""
+    import threading
+
+    import pytest
+    hub = pytest.importorskip("huggingface_hub")
+    monkeypatch.setattr(hub.CommitScheduler, "__init__", lambda self, **kw: None)
+    for sub in ("data", "voice"):
+        (tmp_path / sub).mkdir()
+    row, voice, new = tmp_path / "data/f.jsonl", tmp_path / "voice/a.webm", tmp_path / "voice/b.webm"
+    for f in (row, voice, new):
+        f.write_bytes(b"x")
+    s = feedback_scheduler()
+    s.lock, s.last_uploaded = threading.Lock(), {}
+
+    def push_fails(self):
+        raise RuntimeError("hub down")
+    monkeypatch.setattr(hub.CommitScheduler, "push_to_hub", push_fails)
+    s.last_uploaded = {row: 1.0, voice: 1.0}
+    with pytest.raises(RuntimeError):
+        s.push_to_hub()
+    assert voice.exists()
+
+    monkeypatch.setattr(hub.CommitScheduler, "push_to_hub", lambda self: "commit")
+    assert s.push_to_hub() == "commit"
+    assert row.exists() and not voice.exists() and new.exists()   # b.webm not pushed yet: kept
+    assert list(s.last_uploaded) == [row]

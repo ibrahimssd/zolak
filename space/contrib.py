@@ -7,8 +7,9 @@ Stored privately in the feedback dataset (FEEDBACK_REPO), each kind in its own f
 A voice answer to «أها الصح شنو؟» stays a correction row in data/ (same schema as before); its `correction` text
 ends with a line «🎤 voice/<file>» that points to the recording.
 
-Raw user content (a voice also identifies its speaker): transcribe and anonymize on the processing server before
-any use. Client addresses are used only in memory, for the rate limit, and never stored.
+Raw user content (a voice also identifies its speaker). A recording leaves the gateway's disk once it is in the
+dataset (feedback_scheduler); src/ingest/contrib.py transcribes it, anonymizes the text and then deletes it from
+the dataset for good. Client addresses are used only in memory, for the rate limit, and never stored.
 """
 from __future__ import annotations
 
@@ -105,6 +106,26 @@ class RateLimit:
             return False
         q.append(now)
         return True
+
+
+def feedback_scheduler(**kwargs):
+    """huggingface_hub's CommitScheduler for the feedback folders, which also removes each recording from this
+    replica's disk once it is in the dataset: the dataset then holds the only copy, until it is transcribed."""
+    from huggingface_hub import CommitScheduler
+
+    class FeedbackScheduler(CommitScheduler):
+        def push_to_hub(self):
+            commit = super().push_to_hub()   # raises if the push failed: nothing is removed then
+            with self.lock:
+                pushed = [p for p in self.last_uploaded if p.parent.name == "voice"]
+                for path in pushed:
+                    path.unlink(missing_ok=True)
+                    del self.last_uploaded[path]
+            if pushed:
+                print(f"{len(pushed)} voice note(s) in the dataset, removed from this replica", flush=True)
+            return commit
+
+    return FeedbackScheduler(**kwargs)
 
 
 class DailyBytes:

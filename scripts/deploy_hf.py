@@ -39,6 +39,10 @@ configs:
   data_files:
   - split: train
     path: experiences/*.jsonl
+- config_name: transcripts
+  data_files:
+  - split: train
+    path: transcripts/*.jsonl
 dataset_info:
 - config_name: default
   features:
@@ -70,6 +74,16 @@ dataset_info:
     dtype: string
   - name: audio
     dtype: string
+- config_name: transcripts
+  features:
+  - name: audio
+    dtype: string
+  - name: seconds
+    dtype: float64
+  - name: transcribed
+    dtype: string
+  - name: transcript
+    dtype: string
 ---
 
 # Zolak feedback (private)
@@ -82,8 +96,10 @@ From the Zolak chat page. Raw user content: transcribe and anonymize before any 
 - `experiences/`: «شارك تجربتك», an experience or a correction shared without asking a question. `topic` is the
   student's choice (visa, blocked_account, residence, university, work, housing, passport, insurance, other) or
   empty, `when` the year or month it happened (`2025`, `2025-03`, `older`) or empty, `audio` the recording or empty.
-- `voice/`: the recordings (webm or ogg with opus, or m4a from Safari), up to 3 minutes each. A voice identifies its
-  speaker: keep it in this private dataset only.
+- `voice/`: the recordings (webm or ogg with opus, or m4a from Safari), up to 3 minutes each, until they are
+  transcribed: `src/ingest/contrib.py` then deletes each one together with its stored file. A voice identifies its
+  speaker: it never leaves this private dataset.
+- `transcripts/`: the anonymized transcripts of the deleted recordings (`audio` is the recording's old name).
 """
 
 

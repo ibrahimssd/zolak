@@ -20,7 +20,8 @@ FEEDBACK_REPO folders (schemas in the dataset card written by deploy_hf.py):
   data/feedback-*.jsonl        {ts, rating, question, answer, entries: [ids of the 2 retrieved KB entries], model,
                                correction (null unless sent; a voice answer ends with «🎤 voice/<file>»)}
   experiences/experiences-*.jsonl   {ts, id, topic, when, text, audio (voice/<file> or null)}
-  voice/<date>-<id>.<ext>      the recordings
+  voice/<date>-<id>.<ext>      the recordings, until src/ingest/contrib.py has transcribed them (then deleted)
+  transcripts/transcripts.jsonl   the anonymized transcripts (written by src/ingest/contrib.py)
 """
 from __future__ import annotations
 
@@ -65,10 +66,11 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "RAYO
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import gradio as gr
-from huggingface_hub import CommitScheduler, hf_hub_download, snapshot_download
+from huggingface_hub import hf_hub_download, snapshot_download
 
 from contrib import (MAX_VOICE_BYTES, MIN_TEXT, MIN_VOICE_BYTES, DailyBytes, RateLimit, clean_text, clean_topic,
-                     clean_when, client_key, correction_with_voice, experience_row, sniff_audio, voice_name)
+                     clean_when, client_key, correction_with_voice, experience_row, feedback_scheduler, sniff_audio,
+                     voice_name)
 from dialect_fix import build_vocab, sudanize_text
 from prompts import build_messages, guard_links
 from retriever import HybridRetriever, accepted_suggestion, retrieval_query
@@ -225,8 +227,8 @@ print(f"loaded {BACKEND} model + {len(retriever.records)} KB records in {time.ti
 BUSY = "⏳ زولك عليه ضغط شديد هسي (حصة الـ GPU اليومية خلصت). جرب تاني بعد شوية."
 WAKING = "⏳ زولك كان نايم وبيصحى هسي 😴 جرب تاني بعد دقيقة."
 
-# A local copy of the private feedback dataset's folders (see the docstring); the CommitScheduler pushes new and
-# grown files every 10 minutes. Each replica writes its own jsonl files.
+# A local copy of the private feedback dataset's folders (see the docstring); the scheduler pushes new and grown
+# files every 10 minutes and then removes the pushed recordings from this disk. Each replica writes its own files.
 FEEDBACK_DIR = Path("feedback")
 REPLICA = uuid.uuid4()
 FEEDBACK_FILE = FEEDBACK_DIR / "data" / f"feedback-{REPLICA}.jsonl"
@@ -235,9 +237,9 @@ for _sub in ("data", "experiences", "voice"):
     (FEEDBACK_DIR / _sub).mkdir(parents=True, exist_ok=True)
 scheduler = None
 if FEEDBACK_REPO and TOKEN:
-    scheduler = CommitScheduler(repo_id=FEEDBACK_REPO, repo_type="dataset", folder_path=FEEDBACK_DIR,
-                                path_in_repo="", allow_patterns=["data/*.jsonl", "experiences/*.jsonl", "voice/*"],
-                                every=10, private=True, token=TOKEN)
+    scheduler = feedback_scheduler(repo_id=FEEDBACK_REPO, repo_type="dataset", folder_path=FEEDBACK_DIR,
+                                   path_in_repo="", allow_patterns=["data/*.jsonl", "experiences/*.jsonl", "voice/*"],
+                                   every=10, private=True, token=TOKEN)
 # the scheduler reads the files under this lock: a row or a recording is never pushed half written
 WRITE_LOCK = scheduler.lock if scheduler else threading.Lock()
 CONTRIB_LIMIT = RateLimit(n=12, window=3600)   # experiences + voice notes per visitor and hour

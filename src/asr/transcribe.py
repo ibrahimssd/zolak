@@ -27,6 +27,31 @@ def decode(path: Path):
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
+def load_model(name: str = MODELS["omniasr-llm-7b"]):
+    """Omnilingual ASR on the first visible GPU: (processor, model)."""
+    import torch
+    from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+    proc = AutoProcessor.from_pretrained(name)
+    return proc, AutoModelForMultimodalLM.from_pretrained(name, torch_dtype=torch.bfloat16, device_map="cuda:0")
+
+
+def transcribe(proc, model, audio, language: str = "apd_Arab") -> str:
+    """16 kHz mono audio -> text, in pieces of at most 30 s cut at quiet points."""
+    import torch
+
+    parts = []
+    for c in chunks(audio):
+        if len(c) < SR // 4:    # under 0.25 s: nothing to say
+            continue
+        inputs = proc.apply_transcription_request(audio=c, language=language, sampling_rate=SR)
+        inputs.to(model.device, dtype=model.dtype)
+        with torch.no_grad():
+            ids = model.generate(**inputs, max_new_tokens=400)
+        parts.append(proc.decode(ids[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0].strip())
+    return " ".join(p for p in parts if p)
+
+
 def export_txt(jsonl: Path, txt_dir: Path) -> int:
     """One .txt per voice note (same name as the audio file), for reading next to the audio."""
     txt_dir.mkdir(parents=True, exist_ok=True)
@@ -48,9 +73,6 @@ def main() -> None:
     ap.add_argument("--txt-dir", default="data/raw/export_2026-12/transcripts")
     args = ap.parse_args()
 
-    import torch
-    from transformers import AutoModelForMultimodalLM, AutoProcessor
-
     notes = [r for r in map(json.loads, open(args.parsed, encoding="utf-8")) if r.get("kind") == "audio"]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -60,26 +82,17 @@ def main() -> None:
     if not todo:
         print(f"{export_txt(out, Path(args.txt_dir))} text files -> {args.txt_dir}")
         return
-    proc = AutoProcessor.from_pretrained(args.model)
-    model = AutoModelForMultimodalLM.from_pretrained(args.model, torch_dtype=torch.bfloat16, device_map="cuda:0")
+    proc, model = load_model(args.model)
     t_all, audio_s = time.time(), 0.0
     with out.open("a", encoding="utf-8") as f:
         for i, r in enumerate(todo, 1):
             t0 = time.time()
             audio = decode(Path(args.audio) / r["media"])
-            parts = []
-            for c in chunks(audio):
-                if len(c) < SR // 4:    # under 0.25 s: nothing to say
-                    continue
-                inputs = proc.apply_transcription_request(audio=c, language=args.language, sampling_rate=SR)
-                inputs.to(model.device, dtype=model.dtype)
-                with torch.no_grad():
-                    ids = model.generate(**inputs, max_new_tokens=400)
-                parts.append(proc.decode(ids[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0].strip())
+            text = transcribe(proc, model, audio, args.language)
             dur = len(audio) / SR
             audio_s += dur
             f.write(json.dumps({"id": r["id"], "media": r["media"], "ts": r["ts"], "dur": round(dur, 1),
-                                "text": " ".join(p for p in parts if p), "seconds": round(time.time() - t0, 1)},
+                                "text": text, "seconds": round(time.time() - t0, 1)},
                                ensure_ascii=False) + "\n")
             f.flush()
             if i % 20 == 0 or i == len(todo):
