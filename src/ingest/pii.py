@@ -62,6 +62,33 @@ UNIVERSITY_DOMAIN_RE = re.compile(
 )
 
 
+# Official contacts help students: with keep_official (students' contributions), an email on an official domain and
+# a phone number with an office named just before it stay. German mobile numbers never do (offices use landlines),
+# nor IBANs, passports or long digit runs. The export's anonymization still removes every number.
+OFFICIAL_EMAIL_DOMAIN_RE = re.compile(
+    r"(?i)(?:^|\.)(?:diplo\.de|auswaertiges-amt\.de|bund\.de|bamf\.de|gov\.sd|gov\.eg|"
+    r"[\w-]*(?:embassy|botschaft|konsulat|consulate|auslaenderbehoerde|auslaenderamt|"
+    r"landkreis|kreis-|stadt-)[\w-]*\.[a-z]{2,})$")
+OFFICIAL_CONTEXT_RE = re.compile(
+    r"(?i)سفار[ةه]|السفار|قنصلي|الأجانب|الاجانب|الجوازات|الجامعة|الخط الساخن|مكتب|"
+    r"embassy|botschaft|konsulat|consulate|ausländerbeh|auslaenderbeh|ausländeramt|auslaenderamt|bürgeramt|"
+    r"buergeramt|rathaus|jobcenter|arbeitsagentur|agentur für arbeit|uni-assist|daad|studentenwerk|"
+    r"studierendenwerk|hotline|vfs|tls|international office|auslandsamt|hochschule|universit|polizei|police")
+GERMAN_MOBILE_RE = re.compile(r"^(?:\+|00)?\s?(?:49[\s\-./()]*0?|0)1[5-7]")
+
+
+def is_official(hit: str, text: str, start: int) -> bool:
+    """An email on an official domain, or a phone number (not a German mobile) with an office named in the
+    60 characters before it on the same line."""
+    if "@" in hit:
+        domain = hit.rsplit("@", 1)[1].lower()
+        return url_allowed(domain) or bool(OFFICIAL_EMAIL_DOMAIN_RE.search(domain))
+    if GERMAN_MOBILE_RE.match(hit.strip()):
+        return False
+    before = text[max(0, start - 60):start].rsplit("\n", 1)[-1]
+    return bool(OFFICIAL_CONTEXT_RE.search(before))
+
+
 def normalize_digits(text: str) -> str:
     return text.translate(DIGIT_TRANS)
 
@@ -95,8 +122,9 @@ def scrub_urls(text: str, counts: dict) -> str:
     return text
 
 
-def scrub_numbers(text: str, counts: dict) -> str:
-    """Emails, IBANs, phones, passport IDs, long digit runs. Protects allowlisted URLs."""
+def scrub_numbers(text: str, counts: dict, keep_official: bool = False) -> str:
+    """Emails, IBANs, phones, passport IDs, long digit runs. Protects allowlisted URLs. keep_official: official
+    emails and office phone numbers stay (is_official)."""
     # Protect URLs (their digits are not PII) by swapping them out temporarily.
     kept: list[str] = []
 
@@ -113,19 +141,26 @@ def scrub_numbers(text: str, counts: dict) -> str:
         ("long_digits", LONG_DIGITS_RE, PH_NUM),
         ("passport", PASSPORT_RE, PH_NUM),
     ):
-        text, n = rx.subn(ph, text)
-        if n:
-            counts[name] = counts.get(name, 0) + n
+        def repl(m: re.Match, name=name, ph=ph) -> str:
+            if keep_official and name in ("email", "phone") and is_official(m.group(0), m.string, m.start()):
+                counts["official_kept"] = counts.get("official_kept", 0) + 1
+                return m.group(0)
+            counts[name] = counts.get(name, 0) + 1
+            return ph
+        text = rx.sub(repl, text)
     return re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], text)
 
 
-def find_pii(text: str) -> list[str]:
-    """Return PII-looking substrings still present (used by tests / CI leak scan)."""
+def find_pii(text: str, keep_official: bool = False) -> list[str]:
+    """Return PII-looking substrings still present (used by tests / CI leak scan). keep_official: official
+    contacts (is_official) are not PII."""
     t = normalize_digits(text)
-    t_wo_urls = URL_RE.sub(" ", t)
+    t_wo_urls = URL_RE.sub(lambda m: " " * len(m.group(0)), t)
     hits: list[str] = []
     for rx in (EMAIL_RE, INTL_PHONE_RE, LOCAL_PHONE_RE, LONG_DIGITS_RE, IBAN_RE, MENTION_ISOLATE_RE):
-        hits += [m.group(0) for m in rx.finditer(t_wo_urls)]
+        hits += [m.group(0) for m in rx.finditer(t_wo_urls)
+                 if not (keep_official and rx in (EMAIL_RE, INTL_PHONE_RE, LOCAL_PHONE_RE)
+                         and is_official(m.group(0), t_wo_urls, m.start()))]
     hits += [u for u in URL_RE.findall(t) if not url_allowed(u.rstrip(").,؛!؟?"))]
     hits += BARE_SENSITIVE_URL_RE.findall(t)
     return hits

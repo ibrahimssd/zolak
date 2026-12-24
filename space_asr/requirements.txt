@@ -1,0 +1,7 @@
+# ZeroGPU speech-to-text (Hugging Face PRO). Omnilingual ASR needs a transformers newer than the 5.x releases:
+# the same commit as the processing server's speech environment.
+spaces
+torch==2.8.0
+transformers @ git+https://github.com/huggingface/transformers@4e8ef1340c02b58cb706b748da08c19b20f3d08b
+accelerate==1.16.0
+numpy<2.3

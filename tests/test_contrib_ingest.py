@@ -72,3 +72,17 @@ def test_made_up_loops_are_flagged():
     assert looped("تاني شنو ياخذ من الملابس المزيد من الملابس المزيد من الملابس المزيد من الملابس المزيد من الملابس المزيد")
     assert not looped("قدمت على الفيزا في السفارة في القاهرة والموافقة الأمنية أخدت حوالي تلاتة شهور")
     assert not looped("لا لا لا")                          # too short to tell
+
+
+def test_official_contacts_stay_private_ones_go():
+    scrub = Scrubber(ner=False)
+    t = scrub(["رقم السفارة السودانية في برلين 030 8906980 والايميل consular@sudanembassy.de",
+               "مكتب الأجانب Ausländerbehörde Bonn: +49 228 774433، وكلمني انا على 0176 12345678",
+               "ايميلي ahmed.private@gmail.com وتلفوني 0228 123456",
+               "visa@diplo.de و info@uni-bonn.de"])
+    assert "030 8906980" in t[0] and "consular@sudanembassy.de" in t[0]
+    assert "+49 228 774433" in t[1] and "0176" not in t[1]          # a mobile never stays, even near an office
+    assert pii.PH_EMAIL in t[2] and "0228" not in t[2]               # no office named: removed
+    assert t[3] == "visa@diplo.de و info@uni-bonn.de"
+    assert all(not pii.find_pii(x, keep_official=True) for x in t)
+    assert pii.find_pii(t[0])                                        # the export's rule: every number is PII

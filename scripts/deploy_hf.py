@@ -105,7 +105,7 @@ From the Zolak chat page. Raw user content: transcribe and anonymize before any 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--step", choices=["model", "weights", "embed", "data", "space", "gpu", "all"], required=True)
+    ap.add_argument("--step", choices=["model", "weights", "embed", "data", "space", "gpu", "asr", "all"], required=True)
     ap.add_argument("--model-file", default=str(STORAGE / "models/gguf/zolak-allam-v2-Q4_K_M.gguf"))
     ap.add_argument("--index-dir", default=str(ROOT / "data/index"))
     ap.add_argument("--embed-dir", default=str(STORAGE / "models/zolak-embed-v1"),
@@ -125,8 +125,9 @@ def main() -> None:
     user = api.whoami()["name"]
     model_repo, data_repo, fb_repo = f"{user}/zolak-models", f"{user}/zolak-data", f"{user}/zolak-feedback"
     space_repo = f"{user}/{args.space_name}"
-    steps = {"model", "data", "gpu", "space"} if args.step == "all" else {args.step}
+    steps = {"model", "data", "gpu", "asr", "space"} if args.step == "all" else {args.step}
     gpu_repo = f"{user}/{args.space_name}-gpu"
+    asr_repo = f"{user}/{args.space_name}-asr"
 
     if "model" in steps:
         api.create_repo(model_repo, repo_type="model", private=True, exist_ok=True)
@@ -165,6 +166,14 @@ def main() -> None:
         api.request_space_hardware(gpu_repo, "zero-a10g")   # included in PRO (quota-based, never billed per use)
         print(f"GPU worker: https://huggingface.co/spaces/{gpu_repo} (private, zero-a10g)")
 
+    if "asr" in steps:
+        # PRIVATE ZeroGPU speech-to-text: only the gateway (owner's token) calls it; nothing is stored there.
+        api.create_repo(asr_repo, repo_type="space", space_sdk="gradio", private=True, exist_ok=True)
+        api.upload_folder(folder_path=str(ROOT / "space_asr"), repo_id=asr_repo, repo_type="space",
+                          ignore_patterns=["__pycache__/*"])
+        api.request_space_hardware(asr_repo, "zero-a10g")   # included in PRO (quota-based, never billed per use)
+        print(f"speech worker: https://huggingface.co/spaces/{asr_repo} (private, zero-a10g)")
+
     if "space" in steps:
         if args.backend == "zerogpu":
             req = (ROOT / "space/requirements-zerogpu.txt").read_text()
@@ -183,7 +192,7 @@ def main() -> None:
         api.add_space_secret(space_repo, "HF_TOKEN", token)
         for k, v in {"BACKEND": args.backend, "MODEL_REPO": model_repo, "MODEL_FILE": Path(args.model_file).name,
                      "MODEL_SUBDIR": args.model_subdir, "DATA_REPO": data_repo, "FEEDBACK_REPO": fb_repo,
-                     "GPU_SPACE": gpu_repo,
+                     "GPU_SPACE": gpu_repo, "ASR_SPACE": asr_repo,
                      "N_THREADS": "2"}.items():  # cpu-basic = 2 vCPU quota; more threads stall llama.cpp
             api.add_space_variable(space_repo, k, v)
         api.upload_folder(folder_path=str(ROOT / "space"), repo_id=space_repo, repo_type="space",

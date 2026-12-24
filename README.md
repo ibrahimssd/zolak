@@ -77,11 +77,19 @@ The grader is a model, not a person, so feedback from students is the check that
 ## Feedback
 
 Every answer has 👍 and 👎. After a 👎 the page asks «أها الصح شنو؟» ("so what's right?"), and the student can write
-or record the correct answer from their own experience. Students can also share an experience or correct something
-without asking a question first («شارك تجربتك», "share your experience"), in writing or as a voice note of up to
-three minutes. Everything goes to a private dataset: ratings and corrections in `data/`, shared experiences in
-`experiences/`, recordings in `voice/`. `python -m src.ingest.contrib` transcribes the recordings, anonymizes
-everything and then deletes the recordings; the result helps improve the model and the knowledge base.
+or say the correct answer from their own experience. Students can also share an experience or correct something
+without asking a question first («شارك تجربتك», "share your experience").
+
+Questions, corrections and experiences can all be spoken: 🎤 records up to a minute for a question and three
+minutes for the forms. A private speech Space (`space_asr/`, Omnilingual ASR on ZeroGPU) turns the recording into
+text, and the text appears in the box so the student can check and edit it before sending. Only the text is sent;
+the recording is deleted on both Spaces right after transcription.
+
+Everything goes to a private dataset: ratings and corrections in `data/`, shared experiences in `experiences/`.
+`python -m src.ingest.contrib` anonymizes them (and transcribes and deletes any voice notes in `voice/` sent by
+earlier versions of the page). Official contacts (an embassy's, a visa office's or a university's phone number or
+email) are kept, while private numbers, emails and names are removed. The result helps improve the model and the
+knowledge base.
 
 ## Privacy
 
@@ -91,9 +99,10 @@ everything and then deletes the recordings; the result helps improve the model a
   script refuses to publish anything that fails.
 - CI runs `scripts/pii_scan.py` on every push, so chat lines or personal data can't end up in the repository.
 - Feedback stores the question, the answer, the rating, the IDs of the two entries used and, if given, the
-  correction. A shared experience stores the text, the topic and month the student picked, and the recording if
-  there is one. A recording is a person's voice: it stays in the private dataset until it has been transcribed,
-  then it is deleted together with its stored file, and only the anonymized transcript is kept. No IP address or user information is stored; the limit on how much one visitor can
+  correction. A shared experience stores the text and the topic and month the student picked. Spoken input is
+  turned into text and the recording is deleted at once; it is never stored. (Voice notes sent by earlier
+  versions of the page stay in the private dataset only until they are transcribed, then they are deleted
+  together with their stored files.) No IP address or user information is stored; the limit on how much one visitor can
   send per hour is counted in memory and never saved.
 
 ## Cost
@@ -111,8 +120,9 @@ after another.
 | `src/rag/` | Link repair, the claim-by-claim audit, summaries, dialect normalization, embedder fine-tuning, the search index |
 | `src/train/` | Training data, LoRA fine-tuning, evaluation, the dialect meter |
 | `src/asr/` | Speech recognition for the group's voice notes (Omnilingual ASR) |
-| `space/` | The public Space: search, prompt, dialect and link filters, feedback, shared experiences and voice notes |
+| `space/` | The public Space: search, prompt, dialect and link filters, feedback, shared experiences, speech to text |
 | `space_gpu/` | The private GPU worker that runs the model |
+| `space_asr/` | The private speech worker: a recording in, text out, nothing kept |
 | `web/` | The chat page served by GitHub Pages |
 | `scripts/` | Environment setup, preprocessing, deployment, the privacy scan |
 | `tests/` | Unit tests and the leak test |

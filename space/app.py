@@ -16,6 +16,9 @@ API (used by the GitHub Pages site via @gradio/client):
   /correction_voice (question, answer, correction: str, audio: file) -> "ok"   the same answer as a voice note
   /experience (text: str, topic: str, when: str, audio: file | None) -> "ok"   «شارك تجربتك»: an experience or a
              correction shared without asking a question, written and/or recorded (contrib.py)
+  /transcribe (audio: file) -> {"text"} or {"error"}   «🎤»: a recording (question, experience, correction) as text
+             the student checks and edits before sending; done by the private speech Space ASR_SPACE, nothing kept.
+             The page now sends only the edited text: /correction_voice and /experience's audio stay for old pages.
 FEEDBACK_REPO folders (schemas in the dataset card written by deploy_hf.py):
   data/feedback-*.jsonl        {ts, rating, question, answer, entries: [ids of the 2 retrieved KB entries], model,
                                correction (null unless sent; a voice answer ends with «🎤 voice/<file>»)}
@@ -135,7 +138,6 @@ elif BACKEND == "remote":
     from gradio_client import Client
 
     GPU_SPACE = os.environ.get("GPU_SPACE", "ibrahimssd11/zolak-gpu")
-    GPU_URL = "https://" + GPU_SPACE.replace("/", "-").replace(".", "-").lower() + ".hf.space"
     # A call that hangs (e.g. the worker went to sleep and the cached client is stale) would hold one of the queue's
     # slots forever and make every later visitor wait. Give up, reconnect and let answer() retry once.
     FIRST_CHUNK_S, TOTAL_S = 120, 210
@@ -146,35 +148,37 @@ elif BACKEND == "remote":
             _gpu["client"] = Client(GPU_SPACE, hf_token=TOKEN, verbose=False)
         return _gpu["client"]
 
-    _wake = {"last": 0.0}
+    _wake: dict[str, float] = {}
 
-    def wake_worker(force: bool = False) -> str:
-        """Restart the worker if Hugging Face put it to sleep (the pings below do not always prevent that; a
+    def wake_worker(force: bool = False, space: str = GPU_SPACE) -> str:
+        """Restart a worker Space if Hugging Face put it to sleep (the pings below do not always prevent that; a
         sleeping private Space answers "Could not fetch config" instead of waking up). Restarting costs no GPU
-        quota. At most once every 5 minutes. Returns the stage seen."""
+        quota. At most once every 5 minutes per Space. Returns the stage seen."""
         from huggingface_hub import HfApi
         try:
             api = HfApi(token=TOKEN)
-            stage = api.get_space_runtime(GPU_SPACE).stage
+            stage = api.get_space_runtime(space).stage
             if stage in ("SLEEPING", "PAUSED", "STOPPED", "RUNTIME_ERROR") and \
-                    (force or time.time() - _wake["last"] > 5 * 60):
-                _wake["last"] = time.time()
-                api.restart_space(GPU_SPACE)
-                print(f"GPU worker was {stage}: restart requested", flush=True)
+                    (force or time.time() - _wake.get(space, 0.0) > 5 * 60):
+                _wake[space] = time.time()
+                api.restart_space(space)
+                print(f"{space} was {stage}: restart requested", flush=True)
             return stage
         except Exception as e:
             print(f"wake check failed: {type(e).__name__}: {e}", flush=True)
             return "UNKNOWN"
 
     def _keep_awake():
-        """Every 15 min: wake the worker if it sleeps, and ping it so it stays awake (a cold start reloads the 14 GB
-        model). The ping only reaches the web server; no GPU is attached, so it costs no ZeroGPU quota."""
+        """Every 15 min: wake the workers if they sleep, and ping them so they stay awake (a cold start reloads a
+        14 GB model). The ping only reaches the web server; no GPU is attached, so it costs no ZeroGPU quota."""
         while True:
-            wake_worker()
-            try:
-                httpx.get(f"{GPU_URL}/config", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
-            except Exception as e:
-                print(f"keep-awake ping failed: {type(e).__name__}: {e}", flush=True)
+            for space in filter(None, (GPU_SPACE, os.environ.get("ASR_SPACE", ""))):
+                wake_worker(space=space)
+                url = "https://" + space.replace("/", "-").replace(".", "-").lower() + ".hf.space"
+                try:
+                    httpx.get(f"{url}/config", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
+                except Exception as e:
+                    print(f"keep-awake ping {space} failed: {type(e).__name__}: {e}", flush=True)
             time.sleep(15 * 60)
 
     threading.Thread(target=_keep_awake, daemon=True).start()
@@ -431,6 +435,48 @@ def correction_voice(question: str, answer_text: str, correction_text: str, audi
     return "ok"
 
 
+ASR_SPACE = os.environ.get("ASR_SPACE", "")
+ASR_LIMIT = RateLimit(n=30, window=3600)   # recordings to text per visitor and hour
+ASR_DAILY = DailyBytes(400)                 # ... and per day in all (counted, not bytes): the GPU quota is shared
+_asr = {"client": None}
+
+
+def transcribe(audio: str | None, request: gr.Request = None) -> dict:
+    """«🎤»: a recording -> text that the student checks and edits on the page before sending it. The private speech
+    Space does the work; the recording is deleted here and there, nothing about it is kept."""
+    try:
+        if not audio:
+            return {"error": "empty"}
+        size = Path(audio).stat().st_size
+        with open(audio, "rb") as f:
+            kind = sniff_audio(f.read(16))
+        if size < MIN_VOICE_BYTES:
+            return {"error": "empty"}
+        if size > MAX_VOICE_BYTES or not kind:
+            return {"error": "not_audio"}
+        if not ASR_SPACE:
+            return {"error": "off"}
+        if not ASR_LIMIT.allow(_visitor(request)):
+            return {"error": "limit"}
+        if not ASR_DAILY.take(1):
+            return {"error": "busy"}
+        from gradio_client import Client, handle_file
+        try:
+            if _asr["client"] is None:
+                _asr["client"] = Client(ASR_SPACE, hf_token=TOKEN, verbose=False)
+            text = _asr["client"].submit(handle_file(audio), api_name="/transcribe").result(timeout=170)
+        except Exception as e:
+            _asr["client"] = None   # reconnect next time (a restarted worker has a new session)
+            print(f"transcribe failed: {type(e).__name__}: {e}", flush=True)
+            if BACKEND == "remote":
+                wake_worker(space=ASR_SPACE)
+            return {"error": "asr"}
+        return {"text": clean_text(text)}
+    finally:
+        if audio:
+            Path(audio).unlink(missing_ok=True)
+
+
 def experience(text: str, topic: str, when: str, audio: str | None, request: gr.Request = None) -> str:
     """«شارك تجربتك»: an experience (or a correction) shared without asking a question, written and/or recorded.
     Raw user content: transcribe and anonymize before any use."""
@@ -472,11 +518,13 @@ with gr.Blocks(title="Zolak", theme=gr.themes.Soft(), delete_cache=(3600, 3600))
         vq, va, vc, v_file, v_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.File(type="filepath"), gr.Textbox()
         et, e_topic, e_when, e_file, e_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.File(type="filepath"), \
             gr.Textbox()
+        t_file, t_out = gr.File(type="filepath"), gr.JSON()
     q_in.submit(answer, [q_in, h_in], a_out, api_name="ask")
     fr.submit(feedback, [fq, fa, fr], f_out, api_name="feedback")
     cc.submit(correction, [cq, ca, cc], c_out, api_name="correction")
     vc.submit(correction_voice, [vq, va, vc, v_file], v_out, api_name="correction_voice")
     et.submit(experience, [et, e_topic, e_when, e_file], e_out, api_name="experience")
+    t_file.upload(transcribe, t_file, t_out, api_name="transcribe")
 
 demo.queue(default_concurrency_limit=4 if BACKEND == "remote" else 1, max_size=40)
 

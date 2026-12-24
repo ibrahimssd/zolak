@@ -8,7 +8,8 @@ corrections in data/feedback-*.jsonl (a spoken one ends with «🎤 voice/<file>
   2. transcribe each new recording (Omnilingual ASR, as for the group's voice notes)
                                                               -> data/raw/contrib/transcripts_raw.jsonl
                                                                  raw text, NOT anonymized, never uploaded
-  3. anonymize the written texts and the transcripts: numbers, emails, links, group members' names, Arabic NER
+  3. anonymize the written texts and the transcripts: numbers, emails, links, group members' names, Arabic NER;
+     official contacts stay (an embassy's or office's phone number, an email on an official domain: pii.is_official)
                                                               -> data/processed/contrib.jsonl
      one row per shared experience or correction: the input for adding students' knowledge to the knowledge base
   4. upload the anonymized transcripts (transcripts/transcripts.jsonl in the dataset), then delete each transcribed
@@ -106,7 +107,7 @@ class Scrubber:
         out = []
         for t in texts:
             counts: dict = {}
-            t = pii.scrub_numbers(pii.scrub_urls(pii.normalize_digits(t or ""), counts), counts)
+            t = pii.scrub_numbers(pii.scrub_urls(pii.normalize_digits(t or ""), counts), counts, keep_official=True)
             out.append(self.name_re.sub(pii.PH_NAME, t) if self.name_re else t)
         return self.ner.scrub(out, {}) if self.ner else out
 
@@ -215,8 +216,9 @@ def main() -> None:
     # 3. anonymize
     contribs = contributions(hf_dir)
     rows, tr_rows = build(contribs, transcripts, Scrubber(args.lexicon, ner=not args.no_ner))
-    left = [r["id"] for r in rows for k in ("text", "voice", "question") if r.get(k) and pii.find_pii(r[k])]
-    left += [t["audio"] for t in tr_rows if pii.find_pii(t["transcript"])]
+    left = [r["id"] for r in rows for k in ("text", "voice", "question")
+            if r.get(k) and pii.find_pii(r[k], keep_official=True)]
+    left += [t["audio"] for t in tr_rows if pii.find_pii(t["transcript"], keep_official=True)]
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")

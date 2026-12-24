@@ -231,6 +231,16 @@ main { max-width: 860px; margin: 0 auto; padding: 24px 16px 8px; }
 .rec-time { font-variant-numeric: tabular-nums; font-size: .88rem; direction: ltr; unicode-bidi: isolate; }
 .rec audio { flex: 1 1 220px; min-width: 0; max-width: 100%; height: 38px; }
 .rec button:disabled { opacity: .6; }
+.rec-wait { color: var(--muted); font-size: .88rem; }
+/* 🎤 in the question box */
+.rec.mic { flex: none; flex-wrap: nowrap; gap: 6px; align-self: center; }
+.mic-btn {
+  width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line); background: var(--paper);
+  font-size: 1.25rem; display: grid; place-items: center; padding: 0;
+}
+.mic-btn:hover { border-color: var(--accent); }
+.rec.mic .rec-stop, .rec.mic .rec-cancel { padding: 6px 10px; }
+.rec.mic .rec-wait { font-size: .82rem; white-space: nowrap; }
 .msg.error { border-color: #c0392b; }
 .cursor::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--accent); }
 @keyframes blink { 50% { opacity: 0; } }
