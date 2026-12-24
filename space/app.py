@@ -74,6 +74,7 @@ from huggingface_hub import hf_hub_download, snapshot_download
 from contrib import (MAX_VOICE_BYTES, MIN_TEXT, MIN_VOICE_BYTES, DailyBytes, RateLimit, clean_text, clean_topic,
                      clean_when, client_key, correction_with_voice, experience_row, feedback_scheduler, sniff_audio,
                      voice_name)
+from asr_fix import DomainFixer, fix_transcript
 from dialect_fix import build_vocab, sudanize_text
 from prompts import build_messages, guard_links
 from retriever import HybridRetriever, accepted_suggestion, retrieval_query
@@ -111,6 +112,7 @@ index_dir = os.environ.get("LOCAL_INDEX") or str(
 retriever = HybridRetriever(index_dir)   # embedder stays on CPU: GPU quota is spent only on generation
 # words of the knowledge base: the dialect normalizer strips Egyptian «ما ...ش» only around known stems
 VOCAB = build_vocab([" ".join([r["question"], r["answer"], *r.get("facts", [])]) for r in retriever.records])
+ASR_FIX = DomainFixer(VOCAB)   # German terms in transcripts, spelled as the knowledge base spells them
 if BACKEND == "zerogpu":
     from threading import Thread
 
@@ -443,7 +445,8 @@ _asr = {"client": None}
 
 def transcribe(audio: str | None, request: gr.Request = None) -> dict:
     """«🎤»: a recording -> text that the student checks and edits on the page before sending it. The private speech
-    Space does the work; the recording is deleted here and there, nothing about it is kept."""
+    Space does the work; Sudanese spellings and German terms are set right here (asr_fix). The recording is deleted
+    here and there, nothing about it is kept."""
     try:
         if not audio:
             return {"error": "empty"}
@@ -471,7 +474,7 @@ def transcribe(audio: str | None, request: gr.Request = None) -> dict:
             if BACKEND == "remote":
                 wake_worker(space=ASR_SPACE)
             return {"error": "asr"}
-        return {"text": clean_text(text)}
+        return {"text": clean_text(fix_transcript(text, ASR_FIX))}
     finally:
         if audio:
             Path(audio).unlink(missing_ok=True)
