@@ -8,14 +8,14 @@ const CONFIG = {
 };
 const SOURCES_SEP = "\n\n---\n";
 const TOPICS = [
-  { ico: "✈️", title: "الفيزا والسفارة", hint: "مواعيد، موافقة أمنية، أوراق", q: "الموافقة الأمنية للفيزا بتاخد قدر شنو؟", c: "var(--nile)" },
-  { ico: "🏦", title: "الحساب المغلق", hint: "Sperrkonto، تحويل القروش", q: "ممكن أحول مبلغ الحساب المغلق Sperrkonto على دفعات؟", c: "var(--sun)" },
-  { ico: "🪪", title: "الإقامة", hint: "Ausländerbehörde، تجديد، Fiktion", q: "كيف أجدد الإقامة في Ausländerbehörde وشنو الأوراق المطلوبة؟", c: "var(--indigo)" },
-  { ico: "🎓", title: "الجامعة والقبول", hint: "uni-assist، ماستر، معادلة", q: "كيف أقدم ماستر في ألمانيا عن طريق uni-assist؟", c: "var(--palm)" },
-  { ico: "💼", title: "الشغل", hint: "Werkstudent، Minijob، Ausbildung", q: "ممكن اشتغل وانا طالب؟ كم ساعة مسموح؟", c: "var(--clay)" },
-  { ico: "🏠", title: "السكن والتسجيل", hint: "WG، سكن طلاب، Anmeldung", q: "Anmeldung دي شنو وبعملها وين؟", c: "var(--blue-nile)" },
-  { ico: "🛂", title: "الجواز السوداني", hint: "تجديد، السفارة السودانية", q: "جوازي السوداني قرب يخلص وانا في ألمانيا، اجدده وين؟", c: "var(--sun)" },
-  { ico: "🩺", title: "التأمين الصحي", hint: "TK، AOK، تأمين طلاب", q: "التأمين الصحي للطلاب ياتو أحسن؟", c: "var(--nile)" },
+  { key: "visa", ico: "✈️", title: "الفيزا والسفارة", hint: "مواعيد، موافقة أمنية، أوراق", q: "الموافقة الأمنية للفيزا بتاخد قدر شنو؟", c: "var(--nile)" },
+  { key: "blocked_account", ico: "🏦", title: "الحساب المغلق", hint: "Sperrkonto، تحويل القروش", q: "ممكن أحول مبلغ الحساب المغلق Sperrkonto على دفعات؟", c: "var(--sun)" },
+  { key: "residence", ico: "🪪", title: "الإقامة", hint: "Ausländerbehörde، تجديد، Fiktion", q: "كيف أجدد الإقامة في Ausländerbehörde وشنو الأوراق المطلوبة؟", c: "var(--indigo)" },
+  { key: "university", ico: "🎓", title: "الجامعة والقبول", hint: "uni-assist، ماستر، معادلة", q: "كيف أقدم ماستر في ألمانيا عن طريق uni-assist؟", c: "var(--palm)" },
+  { key: "work", ico: "💼", title: "الشغل", hint: "Werkstudent، Minijob، Ausbildung", q: "ممكن اشتغل وانا طالب؟ كم ساعة مسموح؟", c: "var(--clay)" },
+  { key: "housing", ico: "🏠", title: "السكن والتسجيل", hint: "WG، سكن طلاب، Anmeldung", q: "Anmeldung دي شنو وبعملها وين؟", c: "var(--blue-nile)" },
+  { key: "passport", ico: "🛂", title: "الجواز السوداني", hint: "تجديد، السفارة السودانية", q: "جوازي السوداني قرب يخلص وانا في ألمانيا، اجدده وين؟", c: "var(--sun)" },
+  { key: "insurance", ico: "🩺", title: "التأمين الصحي", hint: "TK، AOK، تأمين طلاب", q: "التأمين الصحي للطلاب ياتو أحسن؟", c: "var(--nile)" },
 ];
 
 // The Gradio client sends credentialed requests. Hugging Face's edge proxy answers the CORS preflight without
@@ -111,30 +111,212 @@ function askCorrection(el, question, answer) {
   box.className = "correct";
   box.innerHTML = `<label>أها الصح شنو؟</label>
     <textarea rows="2" maxlength="2000" aria-label="الإجابة الصحيحة" placeholder="اكتب التصحيح بالتفصيل: شنو الغلط، والصح من تجربتك، ومتين (الشهر والسنة)… (ما تكتب أسماء أو أرقام تلفونات)"></textarea>
-    <div class="row"><button type="submit" class="send-fix">أرسل التصحيح</button><button type="button" class="ghost">تخطي</button></div>`;
-  const ta = box.querySelector("textarea"), sendBtn = box.querySelector(".send-fix");
-  box.querySelector(".ghost").onclick = () => box.remove();
+    <div class="rec-slot"></div>
+    <div class="row"><button type="submit" class="send-fix">أرسل التصحيح</button><button type="button" class="ghost">تخطي</button></div>
+    <small class="form-msg" role="status"></small>`;
+  const ta = box.querySelector("textarea"), sendBtn = box.querySelector(".send-fix"), note = box.querySelector(".form-msg");
+  const rec = addRecorder(box, () => (note.textContent = ""));
+  ta.addEventListener("input", () => (note.textContent = ""));
+  box.querySelector(".ghost").onclick = () => { rec?.cancel(); box.remove(); };
   ta.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); box.requestSubmit(); }
   });
   box.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const text = ta.value.trim();
-    if (!text) { ta.focus(); return; }
-    ta.disabled = sendBtn.disabled = true;
+    if (sendBtn.disabled) return;
+    await rec?.stop();
+    const text = ta.value.trim(), voice = rec?.blob;
+    if (!text && !voice) { ta.focus(); return; }
+    lockForm(box, true); note.textContent = voice ? "⏳ بيترسل…" : "";
     try {
-      await client.predict("/correction", [question, answer, text]);
-      box.replaceWith(Object.assign(document.createElement("div"),
-        { className: "correct done", textContent: "شكراً يا زول 🙏 تصحيحك حيساعدنا نحسّن زولك." }));
+      const c = await connect();
+      const res = voice ? await c.predict("/correction_voice", [question, answer, text, voice])
+        : await c.predict("/correction", [question, answer, text]);
+      const out = String(res?.data?.[0] ?? "");
+      if (!out.startsWith("ok")) throw new Error(out);
+      rec?.release();
+      box.replaceWith(doneNote("شكراً يا زول 🙏 تصحيحك حيساعدنا نحسّن زولك." + (out === "ok_text" ? " " + VOICE_LOST : "")));
     } catch (err) {
       console.warn(err);
-      ta.disabled = sendBtn.disabled = false;
-      sendBtn.textContent = "ما اترسل، جرب تاني";
+      lockForm(box, false);
+      note.textContent = sendError(err);
+      sendBtn.textContent = "جرب تاني";
     }
   });
   el.appendChild(box);
   ta.focus();
   scrollChat();
+}
+
+// ---------- shared by the correction and the «شارك تجربتك» forms
+const lockForm = (box, on) => box.querySelectorAll("textarea, select, button").forEach((x) => (x.disabled = on));
+const doneNote = (text) => Object.assign(document.createElement("div"), { className: "correct done", textContent: text });
+const VOICE_LOST = "(التسجيل ما وصل، بس الكتابة وصلت.)";
+function sendError(err) {
+  const why = String(err?.message || "");
+  if (why === "limit") return "أرسلت كتير في وقت قصير 🙂 جرب تاني بعد ساعة.";
+  if (why === "busy") return "زولك استلم تسجيلات كتيرة النهارده: اكتب كلامك، أو سجّل بكرة.";
+  if (["too_big", "empty", "not_audio"].includes(why)) return "التسجيل ما وصل: سجّل تاني أو اكتب كلامك.";
+  return "ما اترسل، في مشكلة في الاتصال. جرب تاني بعد شوية.";
+}
+
+// ---------- voice notes: recorded in the page (opus in webm or ogg; aac in mp4 on Safari), sent with the form.
+// The client uploads a Blob found in the inputs by itself (its handle_file() throws on a Blob in browsers).
+const VOICE_MAX_S = 180;
+const CAN_RECORD = Boolean(window.isSecureContext && window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
+let activeRec = null;   // the recorder holding the microphone
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+// «🎤 سجّل بصوتك» in a form's .rec-slot; returns the recorder (null where the browser cannot record)
+function addRecorder(box, onStart) {
+  const slot = box.querySelector(".rec-slot");
+  if (!CAN_RECORD) { slot.remove(); return null; }
+  const rec = makeRecorder(onStart);
+  slot.replaceWith(rec.el);
+  return rec;
+}
+// rec.blob: the recording or null. rec.stop(): end a recording in progress and keep it (resolves when rec.blob is
+// set). rec.cancel(): end it and throw it away. rec.release(): forget the recording once it has been sent.
+function makeRecorder(onStart) {
+  const el = document.createElement("div");
+  el.className = "rec";
+  const rec = { el, blob: null };
+  let mr = null, stream = null, chunks = [], timer = null, t0 = 0, url = null, keep = true, onStopped = null;
+
+  function idle(note = "") {
+    rec.blob = null;
+    if (url) { URL.revokeObjectURL(url); url = null; }
+    el.innerHTML = '<button type="button" class="rec-btn">🎤 سجّل بصوتك</button>' +
+      `<small class="rec-note">${escapeHtml(note || "لحدي ٣ دقايق · التسجيل خاص وما بيتنشر")}</small>`;
+    el.querySelector(".rec-btn").onclick = start;
+  }
+  async function start() {
+    await activeRec?.stop();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (err) {
+      console.warn(err);
+      idle(err?.name === "NotFoundError" ? "ما لقينا مايك في جهازك، اكتب بدل كدا."
+        : "المايك ما اشتغل: اسمح للصفحة تستخدم المايك، أو اكتب.");
+      return;
+    }
+    const type = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"]
+      .find((t) => MediaRecorder.isTypeSupported?.(t));
+    try { mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 }); }
+    catch (_) { mr = new MediaRecorder(stream); }
+    chunks = []; keep = true; activeRec = rec; t0 = Date.now();
+    onStart?.();
+    mr.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    mr.onstop = stopped;
+    mr.start(1000);
+    el.innerHTML = `<span class="rec-dot" aria-hidden="true"></span><span class="rec-time">0:00 / ${mmss(VOICE_MAX_S)}</span>` +
+      '<button type="button" class="rec-stop">⏹ وقّف</button><button type="button" class="ghost rec-cancel">إلغاء</button>';
+    el.querySelector(".rec-stop").onclick = () => rec.stop();
+    el.querySelector(".rec-cancel").onclick = () => rec.cancel();
+    timer = setInterval(() => {
+      const secs = (Date.now() - t0) / 1000, t = el.querySelector(".rec-time");
+      if (t) t.textContent = `${mmss(secs)} / ${mmss(VOICE_MAX_S)}`;
+      if (secs >= VOICE_MAX_S) rec.stop();
+    }, 250);
+  }
+  function stopped() {
+    clearInterval(timer);
+    stream?.getTracks().forEach((t) => t.stop());   // the browser's microphone indicator goes off
+    stream = null;
+    if (activeRec === rec) activeRec = null;
+    const secs = (Date.now() - t0) / 1000, blob = new Blob(chunks, { type: mr?.mimeType || "audio/webm" });
+    mr = null; chunks = [];
+    if (!keep) idle();
+    else if (secs < 1.5 || blob.size < 1000) idle("التسجيل قصير شديد، جرب تاني.");
+    else if (blob.size > 6 * 1024 * 1024) idle("التسجيل كبير شديد، سجّل أقصر.");
+    else {
+      rec.blob = blob; url = URL.createObjectURL(blob);
+      // the length too: Chrome's player shows 0:00 for a fresh recording
+      el.innerHTML = `<span class="rec-len">🎤 ${mmss(secs)}</span><audio controls preload="metadata" src="${url}"></audio>` +
+        '<button type="button" class="ghost rec-del">🗑 امسح</button>';
+      el.querySelector(".rec-del").onclick = () => idle();
+    }
+    const done = onStopped; onStopped = null; done?.();
+  }
+  rec.stop = () => new Promise((resolve) => {
+    if (!mr || mr.state === "inactive") { resolve(); return; }
+    onStopped = resolve; mr.stop();
+  });
+  rec.cancel = () => { keep = false; return rec.stop(); };
+  rec.release = () => { rec.blob = null; if (url) { URL.revokeObjectURL(url); url = null; } };
+  idle();
+  return rec;
+}
+
+// ---------- «شارك تجربتك»: an experience or a correction, written and/or spoken, without asking a question first
+const SHARE_TOPICS = [...TOPICS.map((t) => [t.key, t.title]), ["other", "حاجة تانية"]];
+const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+function shareExperience() {
+  const open = chat.querySelector(".share-msg form");
+  if (open) {   // one form at a time: go back to it
+    openChat();
+    open.closest(".msg-row").scrollIntoView({ block: "nearest" });
+    if (!PHONE.matches) open.querySelector("textarea").focus({ preventScroll: true });
+    return;
+  }
+  $("topics").hidden = true;
+  openChat();
+  const el = addMessage("bot");
+  el.classList.add("share-msg");
+  el.innerHTML = '<p class="share-lead">عندك تجربة أو معلومة صحيحة؟ احكيها لينا 👂 ما محتاج تسأل سؤال، وتجربتك بتفيد الطلاب الجايين.</p>';
+  const y = new Date().getFullYear(), years = [y, y - 1, y - 2, y - 3];
+  const box = document.createElement("form");
+  box.className = "correct share";
+  box.innerHTML = `
+    <div class="row selects">
+      <select name="topic" aria-label="الموضوع"><option value="">الموضوع (اختياري)</option>${SHARE_TOPICS.map(([k, t]) => `<option value="${k}">${escapeHtml(t)}</option>`).join("")}</select>
+      <select name="year" aria-label="سنة التجربة"><option value="">متين؟ (اختياري)</option>${years.map((v) => `<option value="${v}">${v}</option>`).join("")}<option value="older">قبل ${years.at(-1)}</option></select>
+      <select name="month" aria-label="شهر التجربة" disabled><option value="">الشهر</option>${MONTHS.map((m, i) => `<option value="${String(i + 1).padStart(2, "0")}">${m}</option>`).join("")}</select>
+    </div>
+    <textarea rows="4" maxlength="4000" aria-label="تجربتك" placeholder="احكي بالتفصيل: شنو عملت، الخطوات والأوراق، المدة والرسوم، وفي ياتو مدينة أو سفارة… (ما تكتب أسماء أو أرقام تلفونات)"></textarea>
+    <div class="rec-slot"></div>
+    <small class="privacy">🔒 بتتحفظ بخصوصية وما بتتنشر زي ما هي: بنراجعها ونمسح منها أي معلومات شخصية، وبعدها ممكن تدخل في معرفة زولك.</small>
+    <div class="row"><button type="submit" class="send-fix">أرسل</button><button type="button" class="ghost">إلغاء</button></div>
+    <small class="form-msg" role="status"></small>`;
+  const f = box.elements, ta = box.querySelector("textarea"), sendBtn = box.querySelector(".send-fix");
+  const note = box.querySelector(".form-msg");
+  const rec = addRecorder(box, () => (note.textContent = ""));
+  ta.addEventListener("input", () => (note.textContent = ""));
+  f.year.onchange = () => { f.month.disabled = !/^\d{4}$/.test(f.year.value); if (f.month.disabled) f.month.value = ""; };
+  box.querySelector(".ghost").onclick = () => {
+    rec?.cancel();
+    el.closest(".msg-row").remove();
+    if (!chat.querySelector(".msg-row:not(.intro)")) $("topics").hidden = false;
+  };
+  box.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (sendBtn.disabled) return;
+    await rec?.stop();
+    const text = ta.value.trim(), voice = rec?.blob;
+    if (text.length < 10 && !voice) {
+      note.textContent = CAN_RECORD ? "اكتب تجربتك (جملة كاملة على الأقل) أو سجّلها بصوتك 🙂" : "اكتب تجربتك (جملة كاملة على الأقل) 🙂";
+      ta.focus(); return;
+    }
+    const when = f.year.value && f.month.value ? `${f.year.value}-${f.month.value}` : f.year.value;
+    lockForm(box, true); note.textContent = "⏳ بيترسل…";
+    try {
+      const c = await connect();
+      const res = await c.predict("/experience", [text, f.topic.value, when, voice || null]);
+      const out = String(res?.data?.[0] ?? "");
+      if (!out.startsWith("ok")) throw new Error(out);
+      rec?.release();
+      box.replaceWith(doneNote("شكراً يا زول 🙏 تجربتك وصلت، وحتساعد الطلاب الجايين." + (out === "ok_text" ? " " + VOICE_LOST : "")));
+      scrollChat();
+    } catch (err) {
+      console.warn(err);
+      lockForm(box, false);
+      f.month.disabled = !/^\d{4}$/.test(f.year.value);
+      note.textContent = sendError(err);
+      sendBtn.textContent = "جرب تاني";
+    }
+  });
+  el.appendChild(box);
+  scrollChat();
+  if (!PHONE.matches) ta.focus({ preventScroll: true });
 }
 
 // ---------- backend connection (free backends sleep when idle)
@@ -175,7 +357,7 @@ function openChat() {
   document.body.classList.add("chat-open");
   window.history.pushState({ zolakChat: 1 }, "");
 }
-function closeChat() { document.body.classList.remove("chat-open"); }
+function closeChat() { document.body.classList.remove("chat-open"); activeRec?.stop(); }
 $("close-chat").onclick = () => { if (window.history.state?.zolakChat) window.history.back(); else closeChat(); };
 window.addEventListener("popstate", closeChat);
 if (PHONE.matches) q.placeholder = "اكتب سؤالك هنا…";   // the long example wraps on phones
@@ -263,7 +445,11 @@ q.addEventListener("keydown", (e) => {
 });
 function autosize() { q.style.height = "auto"; q.style.height = Math.min(q.scrollHeight, 160) + "px"; }
 q.addEventListener("input", autosize);
+$("share").onclick = shareExperience;
+$("share-card").onclick = shareExperience;
+if (!CAN_RECORD) $("share-card").querySelector("small").textContent = "احكي لينا تجربتك — بتساعد الطلاب الجايين.";
 $("new-chat").onclick = () => {
+  activeRec?.cancel();
   history = []; memoryNoted = false;
   chat.querySelectorAll(".msg-row:not(.intro)").forEach((m) => m.remove());
   $("topics").hidden = false;

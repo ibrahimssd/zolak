@@ -5,7 +5,7 @@ Environment (Space settings → Variables and secrets):
   MODEL_REPO      private model repo holding the GGUF            (e.g. <user>/zolak-models)
   MODEL_FILE      GGUF file name                                 (default zolak-allam-v1-Q4_K_M.gguf, the LoRA fine-tune)
   DATA_REPO       private dataset repo with index/{kb.faiss,kb.jsonl,config.json}
-  FEEDBACK_REPO   private dataset repo for 👍/👎 feedback (optional)
+  FEEDBACK_REPO   private dataset repo for 👍/👎 feedback, corrections, shared experiences and voice notes (optional)
 Local testing: LOCAL_MODEL=/path/model.gguf LOCAL_INDEX=/path/index python app.py
 
 API (used by the GitHub Pages site via @gradio/client):
@@ -13,14 +13,22 @@ API (used by the GitHub Pages site via @gradio/client):
              the final chunk contains SOURCES_SEP followed by a short sources line
   /feedback  (question: str, answer: str, rating: "up"|"down") -> "ok"
   /correction (question: str, answer: str, correction: str) -> "ok"   the student's answer to «أها الصح شنو؟» after 👎
-Feedback rows (FEEDBACK_REPO, data/feedback-*.jsonl; schema in the dataset card written by deploy_hf.py):
-  {ts, rating, question, answer, entries: [ids of the 2 retrieved KB entries], model, correction (null unless sent)}
+  /correction_voice (question, answer, correction: str, audio: file) -> "ok"   the same answer as a voice note
+  /experience (text: str, topic: str, when: str, audio: file | None) -> "ok"   «شارك تجربتك»: an experience or a
+             correction shared without asking a question, written and/or recorded (contrib.py)
+FEEDBACK_REPO folders (schemas in the dataset card written by deploy_hf.py):
+  data/feedback-*.jsonl        {ts, rating, question, answer, entries: [ids of the 2 retrieved KB entries], model,
+                               correction (null unless sent; a voice answer ends with «🎤 voice/<file>»)}
+  experiences/experiences-*.jsonl   {ts, id, topic, when, text, audio (voice/<file> or null)}
+  voice/<date>-<id>.<ext>      the recordings
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -59,6 +67,8 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 import gradio as gr
 from huggingface_hub import CommitScheduler, hf_hub_download, snapshot_download
 
+from contrib import (MAX_VOICE_BYTES, MIN_TEXT, MIN_VOICE_BYTES, DailyBytes, RateLimit, clean_text, clean_topic,
+                     clean_when, client_key, correction_with_voice, experience_row, sniff_audio, voice_name)
 from dialect_fix import build_vocab, sudanize_text
 from prompts import build_messages, guard_links
 from retriever import HybridRetriever, accepted_suggestion, retrieval_query
@@ -119,11 +129,8 @@ if BACKEND == "zerogpu":
 elif BACKEND == "remote":
     # Generation runs in the private ZeroGPU worker Space (space_gpu/). Calling it with the owner's token makes
     # GPU time count against the owner's PRO quota instead of each anonymous visitor's tiny quota.
-    from gradio_client import Client
-
-    import threading
-
     import httpx
+    from gradio_client import Client
 
     GPU_SPACE = os.environ.get("GPU_SPACE", "ibrahimssd11/zolak-gpu")
     GPU_URL = "https://" + GPU_SPACE.replace("/", "-").replace(".", "-").lower() + ".hf.space"
@@ -218,13 +225,23 @@ print(f"loaded {BACKEND} model + {len(retriever.records)} KB records in {time.ti
 BUSY = "⏳ زولك عليه ضغط شديد هسي (حصة الـ GPU اليومية خلصت). جرب تاني بعد شوية."
 WAKING = "⏳ زولك كان نايم وبيصحى هسي 😴 جرب تاني بعد دقيقة."
 
-scheduler = None
+# A local copy of the private feedback dataset's folders (see the docstring); the CommitScheduler pushes new and
+# grown files every 10 minutes. Each replica writes its own jsonl files.
 FEEDBACK_DIR = Path("feedback")
-FEEDBACK_DIR.mkdir(exist_ok=True)
-FEEDBACK_FILE = FEEDBACK_DIR / f"feedback-{uuid.uuid4()}.jsonl"
+REPLICA = uuid.uuid4()
+FEEDBACK_FILE = FEEDBACK_DIR / "data" / f"feedback-{REPLICA}.jsonl"
+EXPERIENCE_FILE = FEEDBACK_DIR / "experiences" / f"experiences-{REPLICA}.jsonl"
+for _sub in ("data", "experiences", "voice"):
+    (FEEDBACK_DIR / _sub).mkdir(parents=True, exist_ok=True)
+scheduler = None
 if FEEDBACK_REPO and TOKEN:
     scheduler = CommitScheduler(repo_id=FEEDBACK_REPO, repo_type="dataset", folder_path=FEEDBACK_DIR,
-                                path_in_repo="data", every=10, private=True, token=TOKEN)
+                                path_in_repo="", allow_patterns=["data/*.jsonl", "experiences/*.jsonl", "voice/*"],
+                                every=10, private=True, token=TOKEN)
+# the scheduler reads the files under this lock: a row or a recording is never pushed half written
+WRITE_LOCK = scheduler.lock if scheduler else threading.Lock()
+CONTRIB_LIMIT = RateLimit(n=12, window=3600)   # experiences + voice notes per visitor and hour
+VOICE_BUDGET = DailyBytes(300 * 1024 * 1024)   # recordings per day and replica
 
 
 # ---------------------------------------------------------------- core
@@ -305,12 +322,15 @@ def answer(question: str, history: list | None = None):
 MODEL_NAME = MODEL_SUBDIR if BACKEND in ("zerogpu", "remote") else MODEL_FILE
 
 
+def _append(path: Path, row: dict) -> None:
+    """Append one row to one of this replica's files; the CommitScheduler pushes it to the private dataset."""
+    with WRITE_LOCK:
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
 def _log_feedback(row: dict) -> None:
-    """Append one row to this replica's feedback file; the CommitScheduler pushes it to the private dataset."""
-    if scheduler:
-        with scheduler.lock:
-            with FEEDBACK_FILE.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    _append(FEEDBACK_FILE, row)
 
 
 def _feedback_row(question: str, answer_text: str, rating: str) -> dict:
@@ -345,6 +365,85 @@ def correction(question: str, answer_text: str, correction_text: str) -> str:
     return "ok"
 
 
+ON_SPACE = bool(os.environ.get("SPACE_ID"))   # behind Hugging Face's proxy
+
+
+def _visitor(request: gr.Request | None) -> str | None:
+    if request is None:
+        return None
+    headers = {k.lower(): v for k, v in dict(request.headers).items()}
+    if ON_SPACE and "x-forwarded-for" not in headers:
+        print("no X-Forwarded-For: no per-visitor limit for this request", flush=True)
+    return client_key(headers, request.client.host if request.client else None, behind_proxy=ON_SPACE)
+
+
+def _save_voice(audio_path: str | None) -> tuple[str | None, str]:
+    """Keep an uploaded recording in voice/. Returns (its path in the dataset, "ok") or (None, why not)."""
+    if not audio_path:
+        return None, "none"
+    src = Path(audio_path)
+    try:
+        size = src.stat().st_size
+        with src.open("rb") as f:
+            ext = sniff_audio(f.read(16))
+        if size < MIN_VOICE_BYTES:
+            return None, "empty"
+        if size > MAX_VOICE_BYTES:
+            return None, "too_big"
+        if not ext:
+            return None, "not_audio"
+        if not VOICE_BUDGET.take(size):
+            return None, "busy"
+        name = voice_name(ext)
+        with WRITE_LOCK:
+            shutil.copyfile(src, FEEDBACK_DIR / name)
+        print(f"voice note saved: {name} ({size // 1024} KB)", flush=True)
+        return name, "ok"
+    except OSError as e:
+        print(f"voice note failed: {type(e).__name__}: {e}", flush=True)
+        return None, "error"
+    finally:
+        try:   # the upload's copy in Gradio's cache: keep the voice in one place only
+            src.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def correction_voice(question: str, answer_text: str, correction_text: str, audio: str | None,
+                     request: gr.Request = None) -> str:
+    """«أها الصح شنو؟» answered with a voice note (and maybe text): a correction row in data/ like the written ones;
+    the correction text ends with «🎤 voice/<file>»."""
+    if not audio:
+        return correction(question, answer_text, correction_text)
+    if not CONTRIB_LIMIT.allow(_visitor(request)):
+        return "limit"
+    name, why = _save_voice(audio)
+    if not name:   # the recording was refused: keep the typed part, if any
+        if (correction_text or "").strip():
+            correction(question, answer_text, correction_text)
+            return "ok_text"
+        return why
+    row = _feedback_row(question, answer_text, "down")
+    row["correction"] = correction_with_voice((correction_text or "").strip()[:2000], name)
+    _log_feedback(row)
+    return "ok"
+
+
+def experience(text: str, topic: str, when: str, audio: str | None, request: gr.Request = None) -> str:
+    """«شارك تجربتك»: an experience (or a correction) shared without asking a question, written and/or recorded.
+    Raw user content: transcribe and anonymize before any use."""
+    text = clean_text(text)
+    if len(text) < MIN_TEXT and not audio:
+        return "ignored"
+    if not CONTRIB_LIMIT.allow(_visitor(request)):
+        return "limit"
+    name, why = _save_voice(audio)
+    if not name and len(text) < MIN_TEXT:
+        return why
+    _append(EXPERIENCE_FILE, experience_row(text, clean_topic(topic), clean_when(when), name))
+    return "ok" if name or not audio else "ok_text"
+
+
 # ---------------------------------------------------------------- UI
 EXAMPLES = [
     "الحساب المغلق Sperrkonto بفتحو كيف؟",
@@ -356,7 +455,8 @@ HEADER = """## زولك 🇸🇩 — مساعد الطلاب السودانيي�
 بيجاوب من تجارب أعضاء قروب «طلاب السودان في ألمانيا» (بعد حذف أي معلومات شخصية).
 ⚠️ دي تجارب ناس ما استشارة قانونية — اتأكد دايماً من الجهات الرسمية."""
 
-with gr.Blocks(title="Zolak", theme=gr.themes.Soft()) as demo:
+# delete_cache: uploads left in Gradio's cache (normally removed at once by _save_voice) go after an hour
+with gr.Blocks(title="Zolak", theme=gr.themes.Soft(), delete_cache=(3600, 3600)) as demo:
     gr.Markdown(HEADER, rtl=True)
     gr.ChatInterface(
         fn=answer, type="messages", examples=EXAMPLES, cache_examples=False,
@@ -367,13 +467,20 @@ with gr.Blocks(title="Zolak", theme=gr.themes.Soft()) as demo:
         q_in, h_in, a_out = gr.Textbox(), gr.JSON(), gr.Textbox()
         fq, fa, fr, f_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.Textbox()
         cq, ca, cc, c_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.Textbox()
+        vq, va, vc, v_file, v_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.File(type="filepath"), gr.Textbox()
+        et, e_topic, e_when, e_file, e_out = gr.Textbox(), gr.Textbox(), gr.Textbox(), gr.File(type="filepath"), \
+            gr.Textbox()
     q_in.submit(answer, [q_in, h_in], a_out, api_name="ask")
     fr.submit(feedback, [fq, fa, fr], f_out, api_name="feedback")
     cc.submit(correction, [cq, ca, cc], c_out, api_name="correction")
+    vc.submit(correction_voice, [vq, va, vc, v_file], v_out, api_name="correction_voice")
+    et.submit(experience, [et, e_topic, e_when, e_file], e_out, api_name="experience")
 
 demo.queue(default_concurrency_limit=4 if BACKEND == "remote" else 1, max_size=40)
 
 if __name__ == "__main__":
     # CORS: Gradio echoes the caller's origin whenever the server's own host name is not localhost, so the GitHub
     # Pages site can call https://<domain>/ behind the reverse proxy without extra settings.
-    demo.launch(server_name=os.environ.get("HOST", "0.0.0.0"), server_port=int(os.environ.get("PORT", 7860)))
+    # max_file_size: the only uploads are voice notes (3 minutes in the page, MAX_VOICE_BYTES in contrib.py)
+    demo.launch(server_name=os.environ.get("HOST", "0.0.0.0"), server_port=int(os.environ.get("PORT", 7860)),
+                max_file_size="8mb")

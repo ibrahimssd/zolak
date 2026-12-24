@@ -35,7 +35,12 @@ configs:
   data_files:
   - split: train
     path: data/*.jsonl
+- config_name: experiences
+  data_files:
+  - split: train
+    path: experiences/*.jsonl
 dataset_info:
+- config_name: default
   features:
   - name: ts
     dtype: string
@@ -51,13 +56,34 @@ dataset_info:
     dtype: string
   - name: correction
     dtype: string
+- config_name: experiences
+  features:
+  - name: ts
+    dtype: string
+  - name: id
+    dtype: string
+  - name: topic
+    dtype: string
+  - name: when
+    dtype: string
+  - name: text
+    dtype: string
+  - name: audio
+    dtype: string
 ---
 
 # Zolak feedback (private)
 
-Ratings from the Zolak chat page. `rating` is up/down; after a thumbs-down the page asks «أها الصح شنو؟» and the
-student's answer is stored in `correction`. `entries` are the ids of the two knowledge-base entries the answer was
-written from, `model` the model that wrote it. Raw user text: anonymize before any training use.
+From the Zolak chat page. Raw user content: transcribe and anonymize before any use.
+
+- `data/`: ratings. `rating` is up/down; after a thumbs-down the page asks «أها الصح شنو؟» and the student's answer
+  is stored in `correction`. A spoken answer ends with a line «🎤 voice/<file>». `entries` are the ids of the two
+  knowledge-base entries the answer was written from, `model` the model that wrote it.
+- `experiences/`: «شارك تجربتك», an experience or a correction shared without asking a question. `topic` is the
+  student's choice (visa, blocked_account, residence, university, work, housing, passport, insurance, other) or
+  empty, `when` the year or month it happened (`2025`, `2025-03`, `older`) or empty, `audio` the recording or empty.
+- `voice/`: the recordings (webm or ogg with opus, or m4a from Safari), up to 3 minutes each. A voice identifies its
+  speaker: keep it in this private dataset only.
 """
 
 

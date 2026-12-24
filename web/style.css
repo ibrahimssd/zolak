@@ -103,7 +103,7 @@ h1, h2, h3 { font-family: var(--display); line-height: 1.35; }
 .cta:hover { filter: brightness(1.07); }
 .boat { animation: drift 9s ease-in-out infinite alternate; }
 @keyframes drift { from { transform: translateX(0); } to { transform: translateX(-40px); } }
-@media (prefers-reduced-motion: reduce) { .boat, .cursor::after, .typing i { animation: none !important; } html { scroll-behavior: auto; } }
+@media (prefers-reduced-motion: reduce) { .boat, .cursor::after, .typing i, .rec-dot { animation: none !important; } html { scroll-behavior: auto; } }
 
 /* Nubian pattern band */
 .band { display: block; width: 100%; height: 28px; }
@@ -123,6 +123,22 @@ main { max-width: 860px; margin: 0 auto; padding: 24px 16px 8px; }
 }
 .topic:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
 .topic .ico { font-size: 1.4rem; }
+.share-card {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; width: 100%; margin-top: 10px; padding: 12px 14px;
+  text-align: start;
+  background: var(--sand); border: 1px dashed var(--sun); border-radius: 14px; color: var(--ink);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.share-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-style: solid; }
+.share-card .ico { font-size: 1.6rem; flex: none; }
+.share-card strong { display: block; font-size: .98rem; }
+.share-card small { display: block; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.share-text { flex: 1 1 200px; min-width: 0; }
+.share-pill {
+  flex: none; margin-inline-start: auto; padding: 6px 14px; border-radius: 999px; background: var(--accent);
+  color: var(--accent-ink); font-weight: 600; font-size: .9rem; white-space: nowrap;
+}
+.share-card:hover .share-pill { filter: brightness(1.07); }
 .topic strong { font-size: .98rem; }
 .topic small { color: var(--muted); font-size: .8rem; line-height: 1.5; }
 
@@ -190,6 +206,31 @@ main { max-width: 860px; margin: 0 auto; padding: 24px 16px 8px; }
 .msg .correct .send-fix { background: var(--accent); color: #fff; border: 0; border-radius: 999px; padding: 6px 14px; font-size: .85rem; }
 .msg .correct button:disabled, .msg .correct textarea:disabled { opacity: .6; }
 .msg .correct.done { color: var(--muted); font-size: .88rem; }
+.msg .correct select {
+  font: inherit; font-size: .86rem; color: var(--ink); background: var(--paper); border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px 10px; max-width: 100%;
+}
+.msg .correct select:disabled { opacity: .5; }
+.msg .correct .privacy, .msg .correct .form-msg { color: var(--muted); font-size: .78rem; line-height: 1.5; }
+.msg .correct .form-msg:empty { display: none; }
+.msg-row .msg.share-msg { width: min(calc(100% - 42px), 640px); }
+.share-lead { margin: 0; }
+.share-btn .short { display: none; }
+/* voice notes */
+.rec { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rec-btn, .rec-stop {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--surface); color: var(--ink);
+  border-radius: 999px; padding: 5px 12px; font-size: .85rem;
+}
+.rec-btn:hover:not(:disabled) { border-color: var(--accent); }
+.rec-stop { background: #c0392b; border-color: #c0392b; color: #fff; }
+.rec-note { color: var(--muted); font-size: .76rem; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #c0392b; animation: pulse 1s infinite ease-in-out; }
+@keyframes pulse { 50% { opacity: .25; } }
+.rec-len { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rec-time { font-variant-numeric: tabular-nums; font-size: .88rem; direction: ltr; unicode-bidi: isolate; }
+.rec audio { flex: 1 1 220px; min-width: 0; max-width: 100%; height: 38px; }
+.rec button:disabled { opacity: .6; }
 .msg.error { border-color: #c0392b; }
 .cursor::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--accent); }
 @keyframes blink { 50% { opacity: 0; } }
@@ -254,6 +295,13 @@ textarea:focus { border-color: var(--accent); }
   .topic strong { font-size: .92rem; line-height: 1.4; }
   .chat { min-height: 0; max-height: none; padding: 12px; }
   .chat-head .muted { display: none; }
+  .chat-head { gap: 6px; padding: 8px 10px; }
+  .chat-head > .avatar { display: none; }   /* the bot's messages carry the avatar */
+  .chat-title strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ghost { padding: 6px 10px; }
+  .share-btn .long { display: none; }
+  .share-btn .short { display: inline; }
+  .share-card { padding: 10px 12px; }
   body.chat-open { overflow: hidden; }
   body.chat-open .chat-card {
     position: fixed; inset: 0; z-index: 50; height: 100vh; height: 100dvh; border: 0; border-radius: 0;

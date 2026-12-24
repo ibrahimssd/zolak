@@ -77,8 +77,11 @@ The grader is a model, not a person, so feedback from students is the check that
 ## Feedback
 
 Every answer has 👍 and 👎. After a 👎 the page asks «أها الصح شنو؟» ("so what's right?"), and the student can write
-the correct answer from their own experience. Ratings and corrections go to a private dataset and, once anonymized,
-help improve the model.
+or record the correct answer from their own experience. Students can also share an experience or correct something
+without asking a question first («شارك تجربتك», "share your experience"), in writing or as a voice note of up to
+three minutes. Everything goes to a private dataset: ratings and corrections in `data/`, shared experiences in
+`experiences/`, recordings in `voice/`. Once transcribed and anonymized, it helps improve the model and the
+knowledge base.
 
 ## Privacy
 
@@ -88,7 +91,10 @@ help improve the model.
   script refuses to publish anything that fails.
 - CI runs `scripts/pii_scan.py` on every push, so chat lines or personal data can't end up in the repository.
 - Feedback stores the question, the answer, the rating, the IDs of the two entries used and, if given, the
-  correction. No IP address or user information is stored.
+  correction. A shared experience stores the text, the topic and month the student picked, and the recording if
+  there is one. A recording is a person's voice: it stays in the private dataset and is used only after it has been
+  transcribed and anonymized. No IP address or user information is stored; the limit on how much one visitor can
+  send per hour is counted in memory and never saved.
 
 ## Cost
 
@@ -104,8 +110,8 @@ after another.
 | `src/ingest/` | Parsing the export, anonymization, filtering, question threads, distillation with the teacher model |
 | `src/rag/` | Link repair, the claim-by-claim audit, summaries, dialect normalization, embedder fine-tuning, the search index |
 | `src/train/` | Training data, LoRA fine-tuning, evaluation, the dialect meter |
-| `src/asr/` | Speech recognition for the group's voice notes (Omnilingual ASR); not in the knowledge base yet |
-| `space/` | The public Space: search, prompt, dialect and link filters, feedback |
+| `src/asr/` | Speech recognition for the group's voice notes (Omnilingual ASR) |
+| `space/` | The public Space: search, prompt, dialect and link filters, feedback, shared experiences and voice notes |
 | `space_gpu/` | The private GPU worker that runs the model |
 | `web/` | The chat page served by GitHub Pages |
 | `scripts/` | Environment setup, preprocessing, deployment, the privacy scan |
