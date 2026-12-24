@@ -211,7 +211,7 @@ main { max-width: 860px; margin: 0 auto; padding: 24px 16px 8px; }
   border-radius: 999px; padding: 4px 10px; max-width: 100%;
 }
 .msg .correct select:disabled { opacity: .5; }
-.msg .correct .privacy, .msg .correct .form-msg { color: var(--muted); font-size: .78rem; line-height: 1.5; }
+.msg .correct .form-msg { color: var(--muted); font-size: .78rem; line-height: 1.5; }
 .msg .correct .form-msg:empty { display: none; }
 .msg-row .msg.share-msg { width: min(calc(100% - 42px), 640px); }
 .share-lead { margin: 0; }

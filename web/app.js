@@ -295,7 +295,6 @@ function shareExperience() {
     </div>
     <textarea rows="4" maxlength="4000" aria-label="تجربتك" placeholder="احكي بالتفصيل: شنو عملت، الخطوات والأوراق، المدة والرسوم، وفي ياتو مدينة أو سفارة… (ما تكتب أسماء أو أرقام تلفونات)"></textarea>
     <div class="rec-slot"></div>
-    <small class="privacy">🔒 بتتحفظ بخصوصية وما بتتنشر زي ما هي: بنراجعها ونمسح منها المعلومات الشخصية (أرقام وعناوين السفارات والمكاتب الرسمية بنخليها)، وبعدها ممكن تدخل في معرفة زولك.</small>
     <div class="row"><button type="submit" class="send-fix">أرسل</button><button type="button" class="ghost">إلغاء</button></div>
     <small class="form-msg" role="status"></small>`;
   const f = box.elements, ta = box.querySelector("textarea"), sendBtn = box.querySelector(".send-fix");
