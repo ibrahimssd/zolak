@@ -201,6 +201,10 @@ elif BACKEND == "remote":
                 try:
                     r = httpx.get(f"{url}/config", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
                     if r.status_code == 429:   # counts towards the self-restart; a 200 here does not clear it
+                        # which limit it is (Hugging Face names it in these headers); no tokens or user data in them
+                        info = {k: v for k, v in r.headers.items()
+                                if k.lower().startswith(("ratelimit", "retry-after", "x-error", "x-request-id"))}
+                        print(f"429 from {space}: {info} {r.text[:200]!r}", flush=True)
                         note_throttled(f"keep-awake ping {space}")
                 except Exception as e:
                     print(f"keep-awake ping {space} failed: {type(e).__name__}: {e}", flush=True)
