@@ -86,9 +86,10 @@ text, and the text appears in the box so the student can check and edit it befor
 the recording is deleted on both Spaces right after transcription. Before the text is shown, the gateway
 (`space/asr_fix.py`) writes German office terms that the speech model spells in Arabic letters («الاوسلندا»,
 «شبير كونتو») the way the knowledge base writes them (Ausländerbehörde, Sperrkonto), and gives a few words their
-Sudanese spelling («كتير», «عندو»). `python -m src.asr.evaluate` measures this on public Sudanese test sets: on TV
-speech it gets 42.5% of words wrong on the speaker-disjoint test split of the Sudanese dialect speech corpus and
-40.3% on OOOK-Eval, where the published result for Whisper large-v3 is 67.9% and 59.3%.
+Sudanese spelling («كتير», «عندو»). Typed questions get the same German-term step (not the spelling one), so
+«الأنملدونق» finds the entries about Anmeldung. `python -m src.asr.evaluate` measures speech recognition on public
+Sudanese test sets: on TV speech it gets 42.5% of words wrong on the speaker-disjoint test split of the Sudanese
+dialect speech corpus and 40.3% on OOOK-Eval, where the published result for Whisper large-v3 is 67.9% and 59.3%.
 
 Everything goes to a private dataset: ratings and corrections in `data/`, shared experiences in `experiences/`.
 `python -m src.ingest.contrib` anonymizes them (and transcribes and deletes any voice notes in `voice/` sent by

@@ -63,3 +63,10 @@ def test_sudanese_spelling_of_words_written_the_standard_way():
     assert sudanese_spelling("الثلاثة والاثنين والثانية") == "التلاتة والاتنين والتانية"
     assert sudanese_spelling("ده ومشوا وقالوها") == "ده ومشوا وقالوها"   # left as written (see SPELLING)
     assert fix_transcript("ايوه مشيت للاوسلندا", FX) == "ايوا مشيت لـ Ausländerbehörde"
+
+
+def test_fixing_twice_changes_nothing_more():
+    # a spoken question is fixed once as a transcript and again when it is sent as a question
+    for text in ["مشيت للاوسلندا عشان الإقامة", "فتحت شبير كونتو في الفنتيبا", "عملت الانملدونق في البيرقرامت"]:
+        once = FX.fix(text)
+        assert FX.fix(once) == once

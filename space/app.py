@@ -75,6 +75,7 @@ from contrib import (MAX_VOICE_BYTES, MIN_TEXT, MIN_VOICE_BYTES, DailyBytes, Rat
                      clean_when, client_key, correction_with_voice, experience_row, feedback_scheduler, sniff_audio,
                      voice_name)
 from asr_fix import DomainFixer, fix_transcript
+from throttle import Throttle, is_throttled
 from dialect_fix import build_vocab, sudanize_text
 from prompts import build_messages, guard_links
 from retriever import HybridRetriever, accepted_suggestion, retrieval_query
@@ -112,7 +113,27 @@ index_dir = os.environ.get("LOCAL_INDEX") or str(
 retriever = HybridRetriever(index_dir)   # embedder stays on CPU: GPU quota is spent only on generation
 # words of the knowledge base: the dialect normalizer strips Egyptian «ما ...ش» only around known stems
 VOCAB = build_vocab([" ".join([r["question"], r["answer"], *r.get("facts", [])]) for r in retriever.records])
-ASR_FIX = DomainFixer(VOCAB)   # German terms in transcripts, spelled as the knowledge base spells them
+ASR_FIX = DomainFixer(VOCAB)   # German terms in transcripts and questions, spelled as the knowledge base spells them
+
+THROTTLE = Throttle()
+
+
+def _restart_self() -> None:
+    time.sleep(3)   # let the reply that noticed it go out first
+    try:
+        from huggingface_hub import HfApi
+        HfApi(token=TOKEN).restart_space(os.environ["SPACE_ID"])
+    except Exception as e:
+        print(f"self-restart failed: {type(e).__name__}: {e}", flush=True)
+
+
+def note_throttled(where: str) -> None:
+    """A call to a worker was refused with «429 Too Many Requests» (see throttle.py): restart this Space when that
+    has gone on for 5 minutes (and the Space has run for 10)."""
+    print(f"{where}: refused by the proxy (429)", flush=True)
+    if THROTTLE.hit() and TOKEN and os.environ.get("SPACE_ID"):
+        print("calls to the workers keep being refused: restarting this Space", flush=True)
+        threading.Thread(target=_restart_self, daemon=True).start()
 if BACKEND == "zerogpu":
     from threading import Thread
 
@@ -178,10 +199,12 @@ elif BACKEND == "remote":
                 wake_worker(space=space)
                 url = "https://" + space.replace("/", "-").replace(".", "-").lower() + ".hf.space"
                 try:
-                    httpx.get(f"{url}/config", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
+                    r = httpx.get(f"{url}/config", headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
+                    if r.status_code == 429:   # counts towards the self-restart; a 200 here does not clear it
+                        note_throttled(f"keep-awake ping {space}")
                 except Exception as e:
                     print(f"keep-awake ping {space} failed: {type(e).__name__}: {e}", flush=True)
-            time.sleep(15 * 60)
+            time.sleep(5 * 60 if THROTTLE.since is not None else 15 * 60)   # refused: check again sooner
 
     threading.Thread(target=_keep_awake, daemon=True).start()
 
@@ -229,8 +252,10 @@ else:
                 yield delta
 
 print(f"loaded {BACKEND} model + {len(retriever.records)} KB records in {time.time() - t0:.0f}s (threads={N_THREADS})")
-# Shown only when the error really says the ZeroGPU quota is used up; every other failure gets WAKING.
+# Shown only when the error really says the ZeroGPU quota is used up; a refused call (429) gets THROTTLED and every
+# other failure WAKING.
 BUSY = "⏳ زولك عليه ضغط شديد هسي (حصة الـ GPU اليومية خلصت). جرب تاني بعد شوية."
+THROTTLED = "⏳ زولك عليه زحمة هسي وما قدر يرد. جرب تاني بعد دقيقتين."
 WAKING = "⏳ زولك كان نايم وبيصحى هسي 😴 جرب تاني بعد دقيقة."
 
 # A local copy of the private feedback dataset's folders (see the docstring); the scheduler pushes new and grown
@@ -291,6 +316,7 @@ def answer(question: str, history: list | None = None):
     if not question:
         yield "اكتب سؤالك 🙂"
         return
+    question = ASR_FIX.fix(question)   # «الأنملدونق» -> «Anmeldung»: the KB and the search know the German spelling
     hist = _clean_history(history)
     # «ايوه» to the topic the last answer offered: search for that topic (with the question that led to the offer,
     # which finds the entries the offer came from more often) and ask the model about it
@@ -310,17 +336,21 @@ def answer(question: str, history: list | None = None):
             for piece in generate(msgs):
                 text += piece
                 yield _clean(text, recs)
+            THROTTLE.ok()
             break
         except Exception as e:  # ZeroGPU: quota used up or no GPU free right now (never billed)
             print(f"generation error (attempt {attempt}): {type(e).__name__}: {e}", flush=True)
             quota = "quota" in str(e).lower()
+            throttled = is_throttled(e)
             if attempt == 1 and not quota and not text:
                 time.sleep(2)
                 continue
-            if not quota and BACKEND == "remote":
+            if throttled:   # the worker is awake; the proxy refused the call before it got there
+                note_throttled("generation")
+            elif not quota and BACKEND == "remote":
                 wake_worker()
             # every final message ends with SOURCES_SEP so the web page knows the answer is complete
-            msg = BUSY if quota else WAKING
+            msg = BUSY if quota else THROTTLED if throttled else WAKING
             yield (_clean(text, recs, final=True) + "\n\n" if text else "") + msg + SOURCES_SEP + "⏳"
             return
     text = _clean(text.strip(), recs, final=True)
@@ -471,9 +501,12 @@ def transcribe(audio: str | None, request: gr.Request = None) -> dict:
         except Exception as e:
             _asr["client"] = None   # reconnect next time (a restarted worker has a new session)
             print(f"transcribe failed: {type(e).__name__}: {e}", flush=True)
-            if BACKEND == "remote":
+            if is_throttled(e):
+                note_throttled("transcribe")
+            elif BACKEND == "remote":
                 wake_worker(space=ASR_SPACE)
-            return {"error": "asr"}
+            return {"error": "asr"}   # the page says «try again shortly, or type»: true for a refused call too
+        THROTTLE.ok()
         return {"text": clean_text(fix_transcript(text, ASR_FIX))}
     finally:
         if audio:
